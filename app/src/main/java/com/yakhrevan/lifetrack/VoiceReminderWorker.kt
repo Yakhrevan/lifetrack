@@ -45,7 +45,7 @@ class VoiceReminderWorker(context: Context, params: WorkerParameters) : Coroutin
             try {
                 if (withTimeoutOrNull(8_000L) { ready.await() } == TextToSpeech.SUCCESS && allowed()) {
                     val voice = tts.voices.orEmpty().filter { !it.isNetworkConnectionRequired &&
-                        it.locale.language == "en" && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features }
+                        it.locale.language == "en" &&  "notInstalled" !in it.features.orEmpty() }
                         .sortedByDescending { it.locale.country == "IN" }.firstOrNull()
                     if (voice != null && tts.setVoice(voice) == TextToSpeech.SUCCESS) {
                         tts.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION)
