@@ -23,6 +23,7 @@ internal fun EngineeringLearningPlanCard() {
             result?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
     }
+    EngineeringAlarmSetupCard()
     if (showPreview) {
         AlertDialog(
             onDismissRequest = { showPreview = false },

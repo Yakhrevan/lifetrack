@@ -1,0 +1,111 @@
+package com.yakhrevan.lifetrack
+
+import android.Manifest
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+
+@Composable
+internal fun EngineeringAlarmSetupCard() {
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    var version by remember { mutableIntStateOf(0) }
+    var feedback by remember { mutableStateOf("") }
+    val settings = remember(version) { UserProfileRepository.getSettings(context) }
+    val exact = remember(version) { PreciseTaskAlarmScheduler.isAvailable(context) }
+    val notify = remember(version) { NotificationPolicy.canNotify(context, NotificationPolicy.Module.TASKS) }
+    val quiet = NotificationPolicy.inQuietHours(settings)
+    var sound by remember(settings.notificationSound) { mutableStateOf(settings.notificationSound) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        version++
+    }
+
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                version++
+                if (UserProfileRepository.getSettings(context).preciseTaskAlarms)
+                    ReminderReconciliationScheduler.requestNow(context)
+            }
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+
+    fun openSettings(action: String, packageUri: Boolean = false) {
+        val intent = Intent(action).apply {
+            if (packageUri) data = Uri.parse("package:${context.packageName}")
+            else putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        }
+        if (runCatching { context.startActivity(intent) }.isFailure)
+            feedback = "Open Android Settings > Apps > LifeTrack manually."
+    }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Alarm & notification setup", style = MaterialTheme.typography.titleMedium)
+            Text(if (notify) "Notifications: allowed" else "Notifications: action required")
+            Text(if (exact && settings.preciseTaskAlarms) "Task timing: exact alarm access enabled"
+                else "Task timing: background fallback; delivery can be delayed")
+            Text(if (quiet) "Quiet hours are active: sound is muted" else "Quiet hours are not active")
+            Text("Select a sound. Alarm uses the phone alarm tone; Chime uses LifeTrack's own sound.")
+            listOf("Chime", "Alarm", "System", "Silent").forEach { option ->
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    RadioButton(selected = sound == option, onClick = { sound = option })
+                    TextButton(onClick = { sound = option }) { Text(option) }
+                }
+            }
+            Button(onClick = {
+                EngineeringAlarmSetup.apply(context, sound)
+                version++
+                feedback = "LifeTrack preferences saved. Complete any Android permissions below."
+            }, modifier = Modifier.fillMaxWidth()) { Text("Enable learning alarms") }
+            if (!notify) {
+                OutlinedButton(onClick = {
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+                            != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else openSettings(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                }) { Text("Allow notifications") }
+            }
+            if (Build.VERSION.SDK_INT >= 31 && !exact) {
+                OutlinedButton(onClick = {
+                    openSettings(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, true)
+                }) { Text("Allow exact alarms") }
+            }
+            OutlinedButton(onClick = {
+                // Register the current task channel before Android opens its settings.
+                val channel = NotificationPolicy.builder(context, NotificationPolicy.Module.TASKS,
+                    "Task reminders", NotificationManager.IMPORTANCE_HIGH).build().channelId
+                if (runCatching {
+                    context.startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        putExtra(Settings.EXTRA_CHANNEL_ID, channel)
+                    })
+                }.isFailure) openSettings(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            }) { Text("Floating alerts & sound settings") }
+            OutlinedButton(enabled = notify, onClick = {
+                val task = EngineeringAlarmSetup.scheduleTest(context)
+                feedback = "Test scheduled for ${task.dueDate} ${task.reminderTime}. It uses the same delivery path as learning tasks. Lock your screen to test."
+            }) { Text("Schedule test alarm (1–2 min)") }
+            if (feedback.isNotEmpty()) Text(feedback, style = MaterialTheme.typography.bodySmall)
+            Text("Android Do Not Disturb, channel settings, battery restrictions and exact-alarm access still apply. The alert is an audible notification, not a continuously ringing clock alarm. Test tasks can be deleted in Tasks.", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}

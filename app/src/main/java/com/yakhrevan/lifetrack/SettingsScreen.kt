@@ -692,7 +692,7 @@ fun NotificationSettingsScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Notification sound", color = TextWhite, fontWeight = FontWeight.SemiBold)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("Chime", "System", "Silent").forEach { sound ->
+                            listOf("Chime", "Alarm", "System", "Silent").forEach { sound ->
                                 FilterChip(
                                     selected = settings.notificationSound == sound,
                                     onClick = { onUpdate(settings.copy(notificationSound = sound)) },
@@ -700,7 +700,7 @@ fun NotificationSettingsScreen(
                                 )
                             }
                         }
-                        Text("Soft LifeTrack chime, phone default sound, or silent. Android system channel overrides still apply.", color = TextMuted, fontSize = 11.sp)
+                        Text("LifeTrack chime, phone alarm tone, default notification sound, or silent. Android system channel overrides still apply.", color = TextMuted, fontSize = 11.sp)
                     }
                 }
                 item {
