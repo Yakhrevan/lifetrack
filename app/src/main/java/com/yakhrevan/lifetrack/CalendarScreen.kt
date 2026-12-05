@@ -166,6 +166,7 @@ object CalendarStorage {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_ACTIVITIES, arr.toString())
             .apply()
+        CalendarEventNotificationScheduler.reconcile(context, items)
     }
 
     /**
@@ -256,7 +257,7 @@ object CalendarStorage {
                         date = dateStr,
                         startTime = task.dueTime.orEmpty(),
                         endTime = "",
-                        isCompleted = task.isCompleted,
+                        isCompleted = TaskReminderSchedule.completedFor(task, day),
                         countOrDuration = if (task.subtasks.isNotEmpty()) "${task.subtasks.count { it.isCompleted }}/${task.subtasks.size}" else ""
                     )
                 )
@@ -292,6 +293,8 @@ object CalendarStorage {
 @Composable
 fun CalendarScreen(
     logs: List<LogEntry>,
+    openEventId: String? = null,
+    quickCreateToken: Int = 0,
     onAddEntry: (String) -> Unit = {},
     onEditEntry: (LogEntry) -> Unit = {},
     onDeleteEntry: (LogEntry) -> Unit = {},
@@ -304,6 +307,11 @@ fun CalendarScreen(
     // Activities list (loaded from SharedPreferences)
     var activities by remember { mutableStateOf(CalendarStorage.load(context)) }
     var calendarDataRevision by remember { mutableIntStateOf(0) }
+
+    // Reconcile persisted event reminders when Calendar is opened after an app update.
+    LaunchedEffect(context) {
+        CalendarEventNotificationScheduler.reconcile(context, CalendarStorage.load(context))
+    }
 
     fun persistActivities(updated: List<CalendarItem>) {
         activities = updated
@@ -360,6 +368,21 @@ fun CalendarScreen(
     var preselectedTypeForAdd by remember { mutableStateOf(ActivityType.EVENT) }
     var editingActivity by remember { mutableStateOf<CalendarItem?>(null) }
     var selectedActivityForDetails by remember { mutableStateOf<CalendarItem?>(null) }
+    LaunchedEffect(openEventId) {
+        if (openEventId != null) {
+            activities.firstOrNull { it.id == openEventId }?.let { event ->
+                selectedDate = runCatching { LocalDate.parse(event.date) }.getOrDefault(LocalDate.now())
+                currentYearMonth = YearMonth.from(selectedDate)
+                selectedActivityForDetails = event
+            }
+        }
+    }
+    LaunchedEffect(quickCreateToken) {
+        if (quickCreateToken > 0) {
+            preselectedTypeForAdd = ActivityType.EVENT
+            showAddEventModal = true
+        }
+    }
     var showDateDetailsModal by remember { mutableStateOf(false) }
     var showFiltersModal by remember { mutableStateOf(false) }
     var showDailySummaryModal by remember { mutableStateOf(false) }

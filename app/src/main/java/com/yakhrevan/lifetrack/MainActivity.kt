@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yakhrevan.lifetrack.ui.theme.LifeTrackColors
@@ -57,6 +58,8 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val Navy get() = LifeTrackColors.Background
 private val Panel get() = LifeTrackColors.Surface
@@ -77,10 +80,39 @@ internal fun isValidIsoDateRange(start: String, end: String): Boolean = runCatch
     !endDate.isBefore(startDate)
 }.getOrDefault(false)
 
+data class NotificationTarget(val page: String, val itemId: String?, val requestId: Long = System.nanoTime())
+
+internal fun parseNotificationTarget(intent: Intent?): NotificationTarget? {
+    val source = intent ?: return null
+    val page = source.getStringExtra("navigate_to") ?: source.getStringExtra("open_page") ?: return null
+    if (page !in setOf("Tasks", "Habits", "Routines", "Calendar", "Water", "Study")) return null
+    val itemId = when (page) {
+        "Tasks" -> source.getStringExtra("task_id")
+        "Calendar" -> source.getStringExtra("calendar_event_id")
+        else -> source.getStringExtra("item_id")
+    }
+    return NotificationTarget(page, itemId)
+}
+
 class MainActivity:ComponentActivity(){
+    private var notificationTarget by mutableStateOf<NotificationTarget?>(null)
+
     override fun onCreate(savedInstanceState:Bundle?){
         installSplashScreen()
         super.onCreate(savedInstanceState)
+        // Complete or roll back an interrupted restore before *any* repository is read.
+        // Never let a partially restored dataset be edited and later overwritten.
+        val recovery = runCatching { RestoreSafetyJournal.recoverIfNeeded(this) }
+        if (recovery.isFailure) {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("LifeTrack recovery needs attention")
+                .setMessage("An interrupted backup restore could not be recovered. Your app data has not been cleared. Close LifeTrack and retry; do not uninstall the app.")
+                .setCancelable(false)
+                .setPositiveButton("Close") { _, _ -> finish() }
+                .show()
+            return
+        }
+        notificationTarget = parseNotificationTarget(intent)
         window.statusBarColor = android.graphics.Color.rgb(248,250,255)
         window.navigationBarColor = android.graphics.Color.rgb(248,250,255)
         val savedSettings = UserProfileRepository.getSettings(this)
@@ -126,58 +158,43 @@ class MainActivity:ComponentActivity(){
                 }
             }
             CompositionLocalProvider(LocalDensity provides scaledDensity) {
-                MaterialTheme(colorScheme = scheme) { LifeTrack() }
+                MaterialTheme(colorScheme = scheme) {
+                    LifeTrack(notificationTarget, onNotificationTargetConsumed = { notificationTarget = null })
+                }
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        notificationTarget = parseNotificationTarget(intent)
+    }
 }
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable fun LifeTrack(){
+@Composable fun LifeTrack(notificationTarget: NotificationTarget? = null, onNotificationTargetConsumed: () -> Unit = {}){
     val context=androidx.compose.ui.platform.LocalContext.current
     val repository = remember { LifeTrackRepository(context) }
     val profilePrefs = remember { context.getSharedPreferences("lifetrack_profile",Context.MODE_PRIVATE) }
     // Real-data-first onboarding: never create synthetic tracker entries automatically.
     var logs by remember { mutableStateOf(repository.loadEntries()) }
     var appRefreshToken by remember { mutableIntStateOf(0) }
-    var showUsageAccessDialog by remember { mutableStateOf(false) }
     var availableUpdate by remember { mutableStateOf<LifeTrackUpdate?>(null) }
     var updateCheckFinished by remember { mutableStateOf(false) }
     var dismissedUpdateVersion by remember { mutableStateOf<String?>(null) }
     val lifecycleOwner = LocalLifecycleOwner.current
     // Demo seeding is disabled for release builds.
-
-    // Release cleanup: remove previously seeded synthetic records once and never seed samples again.
-    // User-created records are preserved unless they carry the explicit DEMO DATA marker.
+    // Keep reminder work durable and rebuild all categories from saved repositories.
     LaunchedEffect(context) {
+        ReminderReconciliationScheduler.ensureScheduled(context)
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val cleanupPrefs = context.getSharedPreferences("lifetrack_demo_seed_v2", Context.MODE_PRIVATE)
-            if (!cleanupPrefs.getBoolean("release_cleanup_v2", false)) {
-                HabitRoutineRepository.removeLegacyDemoRecords(context)
-                val savedEntries = repository.loadEntries()
-                val personalEntries = savedEntries.filterNot { it.note.contains("DEMO DATA", ignoreCase = true) }
-                if (personalEntries.size != savedEntries.size) repository.saveEntries(personalEntries)
-
-                val waterEntries = WaterRepository.loadEntries(context, personalEntries)
-                val personalWaterEntries = waterEntries.filterNot { it.note.contains("DEMO DATA", ignoreCase = true) }
-                if (personalWaterEntries.size != waterEntries.size) WaterRepository.saveEntries(context, personalWaterEntries)
-
-                NoteRepository.getNotes(context, includeArchived = true)
-                    .filter { it.content.contains("DEMO DATA", ignoreCase = true) }
-                    .forEach { NoteRepository.deleteNote(context, it.id) }
-                TaskRepository.getTasks(context, includeArchived = true)
-                    .filter { it.description.contains("DEMO DATA", ignoreCase = true) }
-                    .forEach { TaskRepository.deleteTask(context, it.id) }
-                StudyRepository.loadSessions(context)
-                    .filter { it.notes.contains("DEMO DATA", ignoreCase = true) }
-                    .forEach { StudyRepository.deleteSession(context, it.id) }
-                cleanupPrefs.edit().putBoolean("release_cleanup_v2", true).apply()
-            }
-            profilePrefs.edit().putBoolean("demo_mode", false).putBoolean("demo_seeded", true).apply()
+            LifeTrackWidgetUpdater.updateAll(context)
         }
-        // Refresh the in-memory dashboard state after persisted sample cleanup completes.
-        logs = repository.loadEntries()
-        appRefreshToken++
     }
+
+    // No automatic deletion or rewriting of saved records on launch. Older demo
+    // records have random IDs, and text/name matching can also match real user
+    // notes, tasks, habits and money records. Removal must be user-initiated.
     LaunchedEffect(context) {
         MoneyCategory.load(context)
         // Optional update checks must never prevent normal app startup.
@@ -195,16 +212,12 @@ class MainActivity:ComponentActivity(){
     ) {
         logs = repository.loadEntries()
         appRefreshToken++
-        showUsageAccessDialog = !ScreenTimeRepository.hasUsageAccessPermission(context)
     }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 logs = repository.loadEntries()
                 appRefreshToken++
-                if (ScreenTimeRepository.hasUsageAccessPermission(context)) {
-                    showUsageAccessDialog = false
-                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -212,25 +225,15 @@ class MainActivity:ComponentActivity(){
     }
     LaunchedEffect(Unit) {
         val requiredPermissions = buildList {
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-                add(Manifest.permission.ACCESS_COARSE_LOCATION)
-            }
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-                add(Manifest.permission.ACCESS_FINE_LOCATION)
-            }
             if (android.os.Build.VERSION.SDK_INT >= 33 &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                add(Manifest.permission.RECORD_AUDIO)
             }
         }
         if (requiredPermissions.isNotEmpty()) startupPermissionLauncher.launch(requiredPermissions.toTypedArray())
         else {
             logs = repository.loadEntries()
             appRefreshToken++
-            showUsageAccessDialog = !ScreenTimeRepository.hasUsageAccessPermission(context)
         }
     }
 
@@ -257,22 +260,8 @@ class MainActivity:ComponentActivity(){
         )
     }
 
-    if (showUsageAccessDialog) {
-        AlertDialog(
-            onDismissRequest = { showUsageAccessDialog = false },
-            title = { Text("Enable Screen Time access") },
-            text = { Text("LifeTrack needs Android Usage Access to read device screen-time statistics. This is a separate system setting and cannot be granted by the normal permission popup. You can enable it now or continue without Screen Time data.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    showUsageAccessDialog = false
-                    ScreenTimeRepository.openUsageAccessSettings(context)
-                }) { Text("Open Settings") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showUsageAccessDialog = false }) { Text("Not now") }
-            }
-        )
-    }
+    // Voice, location and Usage Access permissions are requested only when the
+    // corresponding Voice / Weather / Digital Wellbeing feature is opened.
 
     LaunchedEffect(appRefreshToken) {
         // Re-read persisted tracker data after permission flow and refresh startup-dependent data.
@@ -281,7 +270,9 @@ class MainActivity:ComponentActivity(){
         val city = profilePrefs.getString("weather_city", "Coimbatore") ?: "Coimbatore"
         val savedLat = profilePrefs.getString("weather_lat", null)?.toDoubleOrNull()
         val savedLon = profilePrefs.getString("weather_lon", null)?.toDoubleOrNull()
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val lastWeatherCheck = profilePrefs.getLong("weather_city_checked_at", 0L)
+        // Avoid expensive network refreshes on every resume/navigation; 30-min cache.
+        if (System.currentTimeMillis() - lastWeatherCheck >= 30L * 60L * 1000L) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
                 if (savedLat != null && savedLon != null &&
                     ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
@@ -313,6 +304,21 @@ class MainActivity:ComponentActivity(){
     LaunchedEffect(page) { if (page != "Settings") settingsInitialSubScreen = "Main" }
     var showLauncher  by remember { mutableStateOf(false) }
     var showQuickAdd  by remember { mutableStateOf(false) }
+    var requestedTaskId by remember { mutableStateOf<String?>(null) }
+    var requestedEventId by remember { mutableStateOf<String?>(null) }
+    var quickCreateTaskToken by remember { mutableIntStateOf(0) }
+    var quickReminderToken by remember { mutableIntStateOf(0) }
+    var quickCreateEventToken by remember { mutableIntStateOf(0) }
+    LaunchedEffect(page) {
+        if (page != "Tasks") {
+            requestedTaskId = null
+            quickCreateTaskToken = 0
+        }
+        if (page != "Calendar") {
+            requestedEventId = null
+            quickCreateEventToken = 0
+        }
+    }
     var moneyInitialQuickAddType by remember { mutableStateOf<String?>(null) }
     var add by remember { mutableStateOf(false) }
     var cat by remember { mutableStateOf("Study") }
@@ -371,40 +377,61 @@ class MainActivity:ComponentActivity(){
     var confirmClear by remember { mutableStateOf(false) }
     var pendingRestore by remember { mutableStateOf<LifeTrackBackupData?>(null) }
     var backupMessage by remember { mutableStateOf<String?>(null) }
+    var showManualEncryptedExport by remember { mutableStateOf(false) }
+    var manualBackupPassphrase by remember { mutableStateOf<String?>(null) }
+    var pendingEncryptedRestore by remember { mutableStateOf<String?>(null) }
+    val backupScope = rememberCoroutineScope()
     val createBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
-            runCatching {
-                val output = context.contentResolver.openOutputStream(uri) ?: error("Unable to create the backup file.")
-                output.bufferedWriter().use { it.write(LifeTrackBackup.encode(context, logs)) }
-            }.onSuccess {
-                backupMessage = "Full LifeTrack backup saved successfully."
-            }.onFailure { error ->
-                backupMessage = "Backup could not be saved: ${error.message ?: "storage error"}"
+            val passphrase = manualBackupPassphrase
+            manualBackupPassphrase = null
+            val snapshotEntries = logs.toList()
+            backupScope.launch {
+                val result = withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching {
+                    val password = requireNotNull(passphrase) { "Backup passphrase was not provided." }
+                    val sealed = PortableBackupCrypto.encrypt(LifeTrackBackup.encode(context, snapshotEntries), password)
+                    val output = context.contentResolver.openOutputStream(uri) ?: error("Unable to create the backup file.")
+                    output.bufferedWriter().use { it.write(sealed) }
+                    val verified = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                        ?: error("Unable to verify the exported backup.")
+                    require(verified == sealed && PortableBackupCrypto.decrypt(verified, password).isNotBlank()) {
+                        "Encrypted export verification failed."
+                    }
+                } }
+                backupMessage = if (result.isSuccess) "Encrypted LifeTrack backup saved. Keep the passphrase safe."
+                else "Backup could not be saved: ${result.exceptionOrNull()?.message ?: "storage error"}"
             }
+        } else {
+            manualBackupPassphrase = null
         }
     }
     val restoreBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            runCatching {
-                val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
-                    val result = StringBuilder()
-                    val buffer = CharArray(8192)
-                    while (true) {
-                        val count = reader.read(buffer)
-                        if (count < 0) break
-                        require(result.length + count <= 10 * 1024 * 1024) {
-                            "Backup file is too large to import safely (maximum 10 MB)."
+            backupScope.launch {
+                val imported = withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching {
+                    val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
+                        val result = StringBuilder()
+                        val buffer = CharArray(8192)
+                        while (true) {
+                            val count = reader.read(buffer)
+                            if (count < 0) break
+                            require(result.length + count <= 16 * 1024 * 1024) {
+                                "Backup file is too large to import safely (maximum 16 MB encrypted)."
+                            }
+                            result.append(buffer, 0, count)
                         }
-                        result.append(buffer, 0, count)
-                    }
-                    result.toString()
-                } ?: error("Unable to read the selected backup file.")
-                LifeTrackBackup.decode(raw)
-            }.onSuccess { entries ->
-                pendingRestore = entries
-                backupMessage = null
-            }.onFailure { error ->
-                backupMessage = "Backup could not be read: ${error.message ?: "invalid JSON file"}"
+                        result.toString()
+                    } ?: error("Unable to read the selected backup file.")
+                    if (PortableBackupCrypto.isEncrypted(raw)) Pair(raw, null)
+                    else Pair(null, LifeTrackBackup.decode(raw)) // Legacy JSON remains restorable.
+                } }
+                imported.onSuccess { (encrypted, decoded) ->
+                    if (encrypted != null) pendingEncryptedRestore = encrypted
+                    if (decoded != null) pendingRestore = decoded
+                    backupMessage = null
+                }.onFailure { error ->
+                    backupMessage = "Backup could not be read: ${error.message ?: "invalid JSON file"}"
+                }
             }
         }
     }
@@ -441,6 +468,15 @@ class MainActivity:ComponentActivity(){
                     page = dest
                 }
             }
+        }
+    }
+
+    LaunchedEffect(notificationTarget?.requestId) {
+        notificationTarget?.let { target ->
+            requestedTaskId = if (target.page == "Tasks") target.itemId else null
+            requestedEventId = if (target.page == "Calendar") target.itemId else null
+            navigateTo(target.page)
+            onNotificationTargetConsumed()
         }
     }
 
@@ -802,7 +838,14 @@ class MainActivity:ComponentActivity(){
                     page = profileReturnPage
                 }
             )
-            "Home" -> HomeScreen(
+            "Home" -> Column(Modifier.fillMaxSize().padding(padding)) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AssistChip(onClick = { navigateTo("Today Planner") }, label = { Text("Today") }, leadingIcon = { Icon(Icons.Default.Today, null) })
+                    AssistChip(onClick = { navigateTo("Notification Center") }, label = { Text("Reminders") }, leadingIcon = { Icon(Icons.Default.Notifications, null) })
+                    AssistChip(onClick = { navigateTo("Productivity Insights") }, label = { Text("Weekly") }, leadingIcon = { Icon(Icons.Default.QueryStats, null) })
+                }
+                HomeScreen(
                 logs = logs,
                 studyGoal = studyGoal,
                 waterGoal = waterGoal,
@@ -820,7 +863,7 @@ class MainActivity:ComponentActivity(){
                         "Habit" -> navigateTo("Habits")
                         "Webling" -> navigateTo("Digital Webling")
                         "Note", "Notes" -> navigateTo("Notes")
-                        "Task", "Tasks" -> navigateTo("Tasks")
+                        "Task", "Tasks" -> { quickCreateTaskToken++; navigateTo("Tasks") }
                         "Food" -> {
                             moneyInitialQuickAddType = "Expense"
                             navigateTo("Money")
@@ -829,11 +872,39 @@ class MainActivity:ComponentActivity(){
                         else -> { cat = selected; entryDate = today; add = true }
                     }
                 },
-                modifier = Modifier.fillMaxSize().padding(padding)
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            )
+            }
+            "Today Planner" -> TodayPlannerScreen(
+                modifier = Modifier.fillMaxSize().padding(padding),
+                onBack = navigateBack,
+                onOpen = { kind, itemId ->
+                    if (kind == "Tasks") requestedTaskId = itemId
+                    if (kind == "Calendar") requestedEventId = itemId
+                    navigateTo(kind)
+                },
+                onQuickAdd = { showQuickAdd = true }
+            )
+            "Notification Center" -> NotificationInboxScreen(
+                modifier = Modifier.fillMaxSize().padding(padding),
+                onBack = navigateBack,
+                onOpen = { kind, itemId ->
+                    if (kind == "Tasks") requestedTaskId = itemId
+                    if (kind == "Calendar") requestedEventId = itemId
+                    navigateTo(kind)
+                }
+            )
+            "Productivity Insights" -> ProductivityInsightsScreen(
+                modifier = Modifier.fillMaxSize().padding(padding),
+                onBack = navigateBack,
+                onOpenPlanner = { navigateTo("Today Planner") }
             )
             "Tasks" -> TasksScreen(
                 modifier = Modifier.fillMaxSize().padding(padding),
-                onNavigateBack = navigateBack
+                onNavigateBack = navigateBack,
+                openTaskId = requestedTaskId,
+                quickCreateToken = quickCreateTaskToken,
+                quickReminderToken = quickReminderToken
             )
             "Notes" -> NotesScreen(
                 modifier = Modifier.fillMaxSize().padding(padding),
@@ -841,6 +912,8 @@ class MainActivity:ComponentActivity(){
             )
             "Calendar" -> CalendarScreen(
                 logs = logs,
+                openEventId = requestedEventId,
+                quickCreateToken = quickCreateEventToken,
                 onAddEntry = { selectedCat ->
                     cat = selectedCat
                     entryDate = today
@@ -1164,8 +1237,8 @@ class MainActivity:ComponentActivity(){
                 item { SettingRow(Icons.Default.Security,"Privacy","Data stays on this device unless you explicitly share an export or backup. Voice recognition may use your device's speech provider.") }
                 item { SettingRow(Icons.Default.Info,"About LifeTrack","Version $appVersion · Personal study, habits, hydration and money tracker",onClick={showAboutDialog=true}) }
                 item { SettingRow(Icons.Default.FileDownload,"Export CSV","Share a spreadsheet-friendly copy of your tracker entries.",onClick={exportCsv(context,logs)}) }
-                item { SettingRow(Icons.Default.Backup,"Export full backup","Save a restorable JSON file with entries, profile, goals, routines, focus settings, money categories and Webling preferences.",onClick={createBackupLauncher.launch("LifeTrack-backup.json")}) }
-                item { SettingRow(Icons.Default.Restore,"Restore full backup","Choose a LifeTrack JSON backup. Existing entries and supported settings are replaced only after confirmation.",onClick={restoreBackupLauncher.launch(arrayOf("*/*"))}) }
+                item { SettingRow(Icons.Default.Backup,"Export encrypted backup","Save a passphrase-protected, restorable backup of your entries and settings.",onClick={showManualEncryptedExport=true}) }
+                item { SettingRow(Icons.Default.Restore,"Restore full backup","Open encrypted LifeTrack backups (passphrase required) or older JSON backups. Restore needs confirmation.",onClick={restoreBackupLauncher.launch(arrayOf("*/*"))}) }
                 if (backupMessage != null) item { Text(backupMessage!!,color=Orange,fontSize=12.sp) }
                 item { Button(onClick={confirmClear=true},colors=ButtonDefaults.buttonColors(containerColor=Color(0xFF6A263B)),modifier=Modifier.fillMaxWidth()) { Text("Clear tracker entries") } }
             }
@@ -1195,10 +1268,27 @@ class MainActivity:ComponentActivity(){
                     "Habit" -> navigateTo("Habits")
                     "Webling" -> navigateTo("Digital Webling")
                     "Note", "Notes" -> navigateTo("Notes")
-                    "Task", "Tasks" -> navigateTo("Tasks")
-                    "Water" -> navigateTo("Water")
+                    "Task", "Tasks" -> {
+                        quickCreateTaskToken++
+                        requestedTaskId = null
+                        navigateTo("Tasks")
+                    }
+                    "Reminder" -> {
+                        quickReminderToken++
+                        navigateTo("Tasks")
+                    }
+                    "Water" -> {
+                        WaterRepository.addEntry(context, 250, DrinkType.WATER, "Quick add")
+                        appRefreshToken++
+                        LifeTrackWidgetUpdater.updateAll(context)
+                        android.widget.Toast.makeText(context, "+250 ml water logged", android.widget.Toast.LENGTH_SHORT).show()
+                    }
                     "Study", "Focus" -> navigateTo("Study")
-                    "Calendar" -> navigateTo("Calendar")
+                    "Calendar" -> {
+                        quickCreateEventToken++
+                        requestedEventId = null
+                        navigateTo("Calendar")
+                    }
                     "More" -> navigateTo("More")
                     "Food" -> {
                         moneyInitialQuickAddType = "Expense"
@@ -1212,6 +1302,86 @@ class MainActivity:ComponentActivity(){
         )
     }
 
+    if (showManualEncryptedExport) {
+        var passphrase by remember { mutableStateOf("") }
+        var confirmation by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = {
+                passphrase = ""; confirmation = ""; showManualEncryptedExport = false
+            },
+            title = { Text("Export encrypted backup") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Choose a passphrase (12+ characters). Keep it safe; without it the backup cannot be restored on another phone.")
+                    OutlinedTextField(value = passphrase, onValueChange = { passphrase = it },
+                        label = { Text("Backup passphrase") }, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation())
+                    OutlinedTextField(value = confirmation, onValueChange = { confirmation = it },
+                        label = { Text("Confirm passphrase") }, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation())
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = passphrase.length >= 12 && passphrase == confirmation, onClick = {
+                    manualBackupPassphrase = passphrase
+                    passphrase = ""; confirmation = ""; showManualEncryptedExport = false
+                    runCatching { createBackupLauncher.launch("LifeTrack-backup.ltb.json") }
+                        .onFailure {
+                            manualBackupPassphrase = null
+                            backupMessage = "Cannot open backup file picker: ${it.message}"
+                        }
+                }) { Text("Choose export location") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    passphrase = ""; confirmation = ""; showManualEncryptedExport = false
+                }) { Text("Cancel") }
+            }
+        )
+    }
+    if (pendingEncryptedRestore != null) {
+        var importPassphrase by remember { mutableStateOf("") }
+        var importError by remember { mutableStateOf<String?>(null) }
+        var importBusy by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { importPassphrase = ""; pendingEncryptedRestore = null },
+            title = { Text("Unlock encrypted backup") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Enter the passphrase used when this backup was exported. Your existing records will not change until you confirm restore.")
+                    OutlinedTextField(value = importPassphrase, onValueChange = { importPassphrase = it },
+                        label = { Text("Backup passphrase") }, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation())
+                    if (importError != null) Text(importError!!, color = MaterialTheme.colorScheme.error)
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = importPassphrase.isNotEmpty() && !importBusy, onClick = {
+                    val raw = pendingEncryptedRestore ?: return@TextButton
+                    val password = importPassphrase
+                    importBusy = true
+                    backupScope.launch {
+                        val result = withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching {
+                            LifeTrackBackup.decode(PortableBackupCrypto.decrypt(raw, password))
+                        } }
+                        if (pendingEncryptedRestore !== raw) return@launch
+                        importBusy = false
+                        result.onSuccess {
+                            pendingRestore = it
+                            pendingEncryptedRestore = null
+                            backupMessage = null
+                            importPassphrase = ""
+                        }.onFailure { importError = it.message ?: "Wrong passphrase or damaged file" }
+                    }
+                }) { Text("Unlock backup") }
+            },
+            dismissButton = {
+                TextButton(onClick = { importPassphrase = ""; pendingEncryptedRestore = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
     if (pendingRestore != null) {
         AlertDialog(
             onDismissRequest = { pendingRestore = null },
@@ -1221,10 +1391,15 @@ class MainActivity:ComponentActivity(){
                 TextButton(onClick = {
                     val restored = pendingRestore ?: return@TextButton
                     val safeRestoredEntries = EntryCodec.newestFirst(EntryCodec.uniqueById(restored.entries))
-                    repository.saveEntries(safeRestoredEntries)
+                    val restoreResult = runCatching { LifeTrackBackup.restoreSafely(context, restored) }
+                    if (restoreResult.isFailure) {
+                        backupMessage = "Restore failed without losing previous data: ${restoreResult.exceptionOrNull()?.message}"
+                        pendingRestore = null
+                        return@TextButton
+                    }
                     logs = safeRestoredEntries
                     if (restored.preferences != null) RoutineReminderScheduler.cancelAllCurrent(context)
-                    LifeTrackBackup.restorePreferences(context, restored.preferences)
+                    LifeTrackWidgetUpdater.updateAll(context)
                     if (restored.preferences != null) {
                         // Preferences alone do not recreate WorkManager jobs; reschedule enabled routines.
                         RoutineReminderScheduler.restoreEnabled(context)

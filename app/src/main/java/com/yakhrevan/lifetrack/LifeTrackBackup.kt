@@ -24,6 +24,12 @@ internal object LifeTrackBackup {
         "lifetrack_habits_routines_v2",
         "lifetrack_studio",
         "lifetrack_study",
+        "lifetrack_study_v2",
+        "lifetrack_calendar",
+        "lifetrack_water_v2",
+        "lifetrack_screen_time_prefs",
+        "lifetrack_voice_bot_history",
+        "lifetrack_notification_history_v1",
         "lifetrack_money",
         "lifetrack_webling",
         "lifetrack_tasks_v2",
@@ -66,6 +72,23 @@ internal object LifeTrackBackup {
         validatePreferences(preferences)
         val entries = EntryCodec.decode(entriesJson.toString()).entries
         return LifeTrackBackupData(entries, preferences)
+    }
+
+    /** Stage a disk-durable rollback before changing any module, so process death is recoverable. */
+    fun restoreSafely(context: Context, backup: LifeTrackBackupData) {
+        val repository = LifeTrackRepository(context)
+        val rollback = encode(context, repository.loadEntries())
+        RestoreSafetyJournal.stage(context, rollback)
+        try {
+            repository.replaceEntriesDurably(EntryCodec.newestFirst(EntryCodec.uniqueById(backup.entries)))
+            restorePreferences(context, backup.preferences)
+            ReminderReconciliationScheduler.requestNow(context)
+            RestoreSafetyJournal.complete(context)
+        } catch (failure: Exception) {
+            runCatching { RestoreSafetyJournal.recoverIfNeeded(context) }
+                .onFailure { failure.addSuppressed(it) }
+            throw failure
+        }
     }
 
     /** Reject malformed preference payloads before the restore flow mutates local data. */
@@ -128,7 +151,9 @@ internal object LifeTrackBackup {
                     }
                 }
             }
-            editor.apply()
+            // A restore must detect disk write failure so restoreSafely can
+            // attempt rollback instead of reporting a false success.
+            check(editor.commit()) { "Could not restore settings section '$fileName'." }
         }
     }
 

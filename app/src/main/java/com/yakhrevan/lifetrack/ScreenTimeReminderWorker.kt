@@ -17,29 +17,20 @@ import java.util.concurrent.TimeUnit
 
 class ScreenTimeReminderWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
+        if (!NotificationPolicy.canNotify(applicationContext, NotificationPolicy.Module.WELLBEING)) return Result.success()
         val config = ScreenTimeRepository.loadRemindersConfig(applicationContext)
         if (!config.breakRemindersEnabled) return Result.success()
 
-        val channelId = "lifetrack_screentime"
-        val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            manager.createNotificationChannel(
-                NotificationChannel(channelId, "Screen Time & Breaks", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                    description = "Break and digital wellbeing reminders from LifeTrack"
-                }
-            )
-        }
-
-        val notification = NotificationCompat.Builder(applicationContext, channelId)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+        val notification = NotificationPolicy.builder(applicationContext, NotificationPolicy.Module.WELLBEING, "Screen time and breaks", NotificationManager.IMPORTANCE_HIGH)
             .setContentTitle("LifeTrack · Time for a Break")
             .setContentText("You've been active on your screen. Take a short ${config.breakDurationMinutes}-minute breather!")
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .build()
 
         return try {
             NotificationManagerCompat.from(applicationContext).notify(4105, notification)
+            NotificationHistoryRepository.record(applicationContext, "Digital Wellbeing", "screen_break", "Time for a break", "DELIVERED")
             Result.success()
         } catch (_: SecurityException) {
             Result.success()
@@ -49,18 +40,8 @@ class ScreenTimeReminderWorker(context: Context, params: WorkerParameters) : Cor
 
 class FocusCompletionWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        val channelId = "lifetrack_focus"
-        val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            manager.createNotificationChannel(
-                NotificationChannel(channelId, "Focus Mode", NotificationManager.IMPORTANCE_HIGH).apply {
-                    description = "Focus session completion alerts"
-                }
-            )
-        }
-
-        val notification = NotificationCompat.Builder(applicationContext, channelId)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+        if (!NotificationPolicy.canNotify(applicationContext, NotificationPolicy.Module.STUDY)) return Result.success()
+        val notification = NotificationPolicy.builder(applicationContext, NotificationPolicy.Module.STUDY, "Focus completion", NotificationManager.IMPORTANCE_HIGH)
             .setContentTitle("LifeTrack · Focus Complete! \uD83C\uDF31")
             .setContentText("Great job! Your focus session has ended successfully.")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -69,6 +50,7 @@ class FocusCompletionWorker(context: Context, params: WorkerParameters) : Corout
 
         return try {
             NotificationManagerCompat.from(applicationContext).notify(4106, notification)
+            NotificationHistoryRepository.record(applicationContext, "Study", "focus_complete", "Focus complete", "DELIVERED")
             Result.success()
         } catch (_: SecurityException) {
             Result.success()

@@ -22,7 +22,7 @@ class DailyBackupWorker(
         if (!prefs.autoBackupEnabled) return Result.success()
 
         // Respect Wi-Fi only policy
-        if (prefs.networkPolicy == "Wi-Fi only" && !CloudSyncRepository.isWifiConnected(context)) {
+        if (OffDeviceBackupStore.isConfigured(context) && prefs.networkPolicy == "Wi-Fi only" && !CloudSyncRepository.isWifiConnected(context)) {
             return Result.retry()
         }
 
@@ -82,7 +82,9 @@ object BackupSyncScheduler {
             return
         }
 
-        val networkType = if (prefs.networkPolicy == "Wi-Fi only") {
+        val networkType = if (!OffDeviceBackupStore.isConfigured(context)) {
+            NetworkType.NOT_REQUIRED
+        } else if (prefs.networkPolicy == "Wi-Fi only") {
             NetworkType.UNMETERED
         } else {
             NetworkType.CONNECTED
@@ -93,7 +95,8 @@ object BackupSyncScheduler {
             .setRequiresBatteryNotLow(true)
             .build()
 
-        val dailyWork = PeriodicWorkRequestBuilder<DailyBackupWorker>(24, TimeUnit.HOURS)
+        val periodHours = if (prefs.backupFrequency == "Weekly") 7L * 24L else 24L
+        val dailyWork = PeriodicWorkRequestBuilder<DailyBackupWorker>(periodHours, TimeUnit.HOURS)
             .setConstraints(constraints)
             .addTag(DAILY_WORK_TAG)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
@@ -116,20 +119,9 @@ object BackupSyncScheduler {
 }
 
 private fun showBackupNotification(context: Context, title: String, message: String) {
+    if (!NotificationPolicy.canNotify(context, NotificationPolicy.Module.SYSTEM)) return
     val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        val channel = NotificationChannel(
-            "lifetrack_backup_channel",
-            "Backup & Sync",
-            NotificationManager.IMPORTANCE_DEFAULT
-        ).apply {
-            description = "Status alerts for LifeTrack backup and synchronization"
-        }
-        nm.createNotificationChannel(channel)
-    }
-
-    val notification = NotificationCompat.Builder(context, "lifetrack_backup_channel")
-        .setSmallIcon(android.R.drawable.stat_sys_upload_done)
+    val notification = NotificationPolicy.builder(context, NotificationPolicy.Module.SYSTEM, "Backup and sync")
         .setContentTitle(title)
         .setContentText(message)
         .setAutoCancel(true)

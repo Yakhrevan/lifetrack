@@ -38,10 +38,18 @@ data class AppSettings(
     val defaultReminderTime: String = "20:00",
     val quietHoursStart: String = "22:00",
     val quietHoursEnd: String = "06:00",
+    val quietHoursEnabled: Boolean = true,
+    val notificationSound: String = "Chime", // Chime, System, Silent
     val snoozeDurationMinutes: Int = 10,
+    val preciseTaskAlarms: Boolean = false,
+    val taskFollowUpEnabled: Boolean = false,
+    val taskFollowUpMinutes: Int = 30,
+    val taskFollowUpCount: Int = 1,
+    val taskFollowUpHighPriorityOnly: Boolean = true,
     val notifyHabits: Boolean = true,
     val notifyRoutines: Boolean = true,
     val notifyTasks: Boolean = true,
+    val notifyCalendar: Boolean = true,
     val notifyNotes: Boolean = true,
     val notifyWater: Boolean = true,
     val notifyStudy: Boolean = true,
@@ -188,10 +196,18 @@ object UserProfileRepository {
             defaultReminderTime = prefs.getString("default_reminder_time", "20:00") ?: "20:00",
             quietHoursStart = prefs.getString("quiet_hours_start", "22:00") ?: "22:00",
             quietHoursEnd = prefs.getString("quiet_hours_end", "06:00") ?: "06:00",
+            quietHoursEnabled = prefs.getBoolean("quiet_hours_enabled", true),
+            notificationSound = prefs.getString("notification_sound", "Chime") ?: "Chime",
             snoozeDurationMinutes = prefs.getInt("snooze_duration_min", 10),
+            preciseTaskAlarms = prefs.getBoolean("precise_task_alarms", false),
+            taskFollowUpEnabled = prefs.getBoolean("task_follow_up_enabled", false),
+            taskFollowUpMinutes = prefs.getInt("task_follow_up_minutes", 30).coerceIn(5, 120),
+            taskFollowUpCount = prefs.getInt("task_follow_up_count", 1).coerceIn(1, 3),
+            taskFollowUpHighPriorityOnly = prefs.getBoolean("task_follow_up_high_only", true),
             notifyHabits = prefs.getBoolean("notify_habits", true),
             notifyRoutines = prefs.getBoolean("notify_routines", true),
             notifyTasks = prefs.getBoolean("notify_tasks", true),
+            notifyCalendar = prefs.getBoolean("notify_calendar", true),
             notifyNotes = prefs.getBoolean("notify_notes", true),
             notifyWater = prefs.getBoolean("notify_water", true),
             notifyStudy = prefs.getBoolean("notify_study", true),
@@ -211,12 +227,14 @@ object UserProfileRepository {
             hapticFeedback = prefs.getBoolean("haptic_feedback", true),
             soundEffects = prefs.getBoolean("sound_effects", false),
             autoSave = prefs.getBoolean("auto_save", true),
-            confirmBeforeDelete = prefs.getBoolean("confirm_before_delete", true),
+            confirmBeforeDelete = prefs.getBoolean("confirm_before_delete",
+                prefs.getBoolean("confirmBeforeDelete", true)),
             showTips = prefs.getBoolean("show_tips", true)
         )
     }
 
     fun saveSettings(context: Context, settings: AppSettings) {
+        val previousPrecise = getSettingsPrefs(context).getBoolean("precise_task_alarms", false)
         getSettingsPrefs(context).edit()
             .putString("theme_mode", settings.themeMode)
             .putString("accent_color_hex", settings.accentColorHex)
@@ -229,10 +247,18 @@ object UserProfileRepository {
             .putString("default_reminder_time", settings.defaultReminderTime)
             .putString("quiet_hours_start", settings.quietHoursStart)
             .putString("quiet_hours_end", settings.quietHoursEnd)
+            .putBoolean("quiet_hours_enabled", settings.quietHoursEnabled)
+            .putString("notification_sound", settings.notificationSound)
             .putInt("snooze_duration_min", settings.snoozeDurationMinutes)
+            .putBoolean("precise_task_alarms", settings.preciseTaskAlarms)
+            .putBoolean("task_follow_up_enabled", settings.taskFollowUpEnabled)
+            .putInt("task_follow_up_minutes", settings.taskFollowUpMinutes.coerceIn(5, 120))
+            .putInt("task_follow_up_count", settings.taskFollowUpCount.coerceIn(1, 3))
+            .putBoolean("task_follow_up_high_only", settings.taskFollowUpHighPriorityOnly)
             .putBoolean("notify_habits", settings.notifyHabits)
             .putBoolean("notify_routines", settings.notifyRoutines)
             .putBoolean("notify_tasks", settings.notifyTasks)
+            .putBoolean("notify_calendar", settings.notifyCalendar)
             .putBoolean("notify_notes", settings.notifyNotes)
             .putBoolean("notify_water", settings.notifyWater)
             .putBoolean("notify_study", settings.notifyStudy)
@@ -252,7 +278,7 @@ object UserProfileRepository {
             .putBoolean("haptic_feedback", settings.hapticFeedback)
             .putBoolean("sound_effects", settings.soundEffects)
             .putBoolean("auto_save", settings.autoSave)
-            .putBoolean("confirmBeforeDelete", settings.confirmBeforeDelete)
+            .putBoolean("confirm_before_delete", settings.confirmBeforeDelete)
             .putBoolean("show_tips", settings.showTips)
             .apply()
 
@@ -262,5 +288,9 @@ object UserProfileRepository {
             else -> true
         }
         getProfilePrefs(context).edit().putBoolean("dark_theme", isDark).apply()
+        if (previousPrecise != settings.preciseTaskAlarms) {
+            TaskRepository.getTasks(context, includeArchived = true)
+                .forEach { TaskNotificationScheduler.reconcileTaskReminder(context, it) }
+        }
     }
 }
