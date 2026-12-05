@@ -11,6 +11,7 @@ on:
       - feature/lifetrack-v12-phase4b-release
       - feature/lifetrack-v12-phase4c-data-safety
       - feature/lifetrack-voice-water-uat
+      - feature/lifetrack-release-stabilization
   pull_request:
     branches:
       - main
@@ -70,7 +71,7 @@ jobs:
           arch: x86_64
           profile: pixel_3a
           disable-animations: true
-          script: gradle connectedDebugAndroidTest
+          script: gradle assembleDebug connectedDebugAndroidTest && bash scripts/profile-emulator.sh
       - name: Upload Android device test reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -79,4 +80,5 @@ jobs:
           path: |
             app/build/reports/androidTests/connected/**
             app/build/outputs/androidTest-results/connected/**
+            app/build/reports/lifetrack-profile/**
           if-no-files-found: warn

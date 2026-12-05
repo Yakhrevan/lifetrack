@@ -30,7 +30,7 @@ class TaskReminderWorker(
     override suspend fun doWork(): Result = deliver(applicationContext, inputData)
 
     companion object {
-      internal fun deliver(applicationContext: Context, inputData: Data): Result {
+      internal fun deliver(applicationContext: Context, inputData: Data, fromExactAlarm: Boolean = false): Result {
         val taskId = inputData.getString(KEY_TASK_ID) ?: return Result.failure()
         val expectedDate = inputData.getString(KEY_EXPECTED_DATE)
         val expectedTime = inputData.getString(KEY_EXPECTED_TIME)
@@ -98,6 +98,8 @@ class TaskReminderWorker(
 
         NotificationPolicy.post(applicationContext, NotificationPolicy.Module.TASKS, taskId.hashCode(), notification)
         NotificationHistoryRepository.record(applicationContext, "Tasks", taskId, currentTask.title, "DELIVERED")
+        if (fromExactAlarm && !isSnooze && taskId.startsWith("engineering-learning-v1-"))
+            PersistentLearningAlarmService.startForExactTask(applicationContext, taskId, occurrenceDate)
 
         val followUpStage = inputData.getInt(KEY_FOLLOW_UP_STAGE, 0)
         if (followUpStage > 0) {

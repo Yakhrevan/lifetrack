@@ -73,7 +73,7 @@ class VoiceReminderWorker(context: Context, params: WorkerParameters) : Coroutin
     companion object {
         internal fun phrase(module: NotificationPolicy.Module, title: String): String =
             if (module == NotificationPolicy.Module.WATER) "LifeTrack. Time for your hydration break."
-            else "LifeTrack. " + title.replace(Regex("[\\r\\n]+"), " ").trim().take(120)
+            else "LifeTrack. " + title.replace(Regex("[\\r\\n]+"), " ").trim().take(119)
 
         fun enqueue(context: Context, module: NotificationPolicy.Module, id: Int, notification: Notification) {
             val title = notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
