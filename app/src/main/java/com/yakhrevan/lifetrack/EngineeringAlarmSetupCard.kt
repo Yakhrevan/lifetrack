@@ -30,6 +30,11 @@ internal fun EngineeringAlarmSetupCard() {
     val exact = remember(version) { PreciseTaskAlarmScheduler.isAvailable(context) }
     val notify = remember(version) { NotificationPolicy.canNotify(context, NotificationPolicy.Module.TASKS) }
     val quiet = NotificationPolicy.inQuietHours(settings)
+    val channel = remember(version) {
+        (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+            .getNotificationChannel(NotificationPolicy.daytimeTaskChannelId(settings))
+    }
+    var lastExact by remember { mutableStateOf(exact) }
     var sound by remember(settings.notificationSound) { mutableStateOf(settings.notificationSound) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         version++
@@ -39,8 +44,10 @@ internal fun EngineeringAlarmSetupCard() {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 version++
-                if (UserProfileRepository.getSettings(context).preciseTaskAlarms)
+                val available = PreciseTaskAlarmScheduler.isAvailable(context)
+                if (available != lastExact && UserProfileRepository.getSettings(context).preciseTaskAlarms)
                     ReminderReconciliationScheduler.requestNow(context)
+                lastExact = available
             }
         }
         owner.lifecycle.addObserver(observer)
@@ -63,7 +70,14 @@ internal fun EngineeringAlarmSetupCard() {
             Text(if (exact && settings.preciseTaskAlarms) "Task timing: exact alarm access enabled"
                 else "Task timing: background fallback; delivery can be delayed")
             Text(if (quiet) "Quiet hours are active: sound is muted" else "Quiet hours are not active")
-            Text("Select a sound. Alarm uses the phone alarm tone; Chime uses LifeTrack's own sound.")
+            Text(when {
+                channel == null -> "Daytime alert channel: not configured yet"
+                channel.importance == NotificationManager.IMPORTANCE_NONE -> "Daytime alert channel: blocked in Android"
+                channel.importance < NotificationManager.IMPORTANCE_HIGH -> "Daytime floating alerts: Android channel importance is too low"
+                channel.sound == null -> "Daytime sound: muted in Android"
+                else -> "Daytime channel: high importance and sound configured; test on your phone"
+            })
+            Text("Select a sound. Alarm uses the phone alarm tone; Chime uses LifeTrack's own sound. Setup enables Task and Study reminders and precise task timing, adds missing routine tasks, and preserves quiet hours.")
             listOf("Chime", "Alarm", "System", "Silent").forEach { option ->
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     RadioButton(selected = sound == option, onClick = { sound = option })
@@ -72,9 +86,11 @@ internal fun EngineeringAlarmSetupCard() {
             }
             Button(onClick = {
                 EngineeringAlarmSetup.apply(context, sound)
+                NotificationPolicy.prepareDaytimeTaskChannel(context)
+                val count = EngineeringLearningPlan.importMissing(context)
                 version++
-                feedback = "LifeTrack preferences saved. Complete any Android permissions below."
-            }, modifier = Modifier.fillMaxWidth()) { Text("Enable learning alarms") }
+                feedback = "Alarm preferences saved; $count missing learning tasks added. Complete Android permissions below."
+            }, modifier = Modifier.fillMaxWidth()) { Text("Set up routine & alarms") }
             if (!notify) {
                 OutlinedButton(onClick = {
                     if (Build.VERSION.SDK_INT >= 33 &&
@@ -91,12 +107,11 @@ internal fun EngineeringAlarmSetupCard() {
             }
             OutlinedButton(onClick = {
                 // Register the current task channel before Android opens its settings.
-                val channel = NotificationPolicy.builder(context, NotificationPolicy.Module.TASKS,
-                    "Task reminders", NotificationManager.IMPORTANCE_HIGH).build().channelId
+                val channelId = NotificationPolicy.prepareDaytimeTaskChannel(context)
                 if (runCatching {
                     context.startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
                         putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                        putExtra(Settings.EXTRA_CHANNEL_ID, channel)
+                        putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
                     })
                 }.isFailure) openSettings(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
             }) { Text("Floating alerts & sound settings") }

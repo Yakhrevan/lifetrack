@@ -70,6 +70,50 @@ object NotificationPolicy {
     fun snoozeMinutes(context: Context, task: TaskItem? = null): Int =
         (task?.snoozeMinutes ?: UserProfileRepository.getSettings(context).snoozeDurationMinutes).coerceIn(5, 120)
 
+    private fun soundKey(settings: AppSettings, quiet: Boolean): String =
+        if (quiet) "quiet" else settings.notificationSound.lowercase().let {
+            if (it in setOf("system", "silent", "alarm")) it else "chime"
+        }
+
+    internal fun channelIdFor(module: Module, sound: String, importance: Int): String {
+        val tier = if (importance >= NotificationManager.IMPORTANCE_HIGH) "high" else "normal"
+        return "lifetrack_${module.name.lowercase()}_v2_${sound}_$tier"
+    }
+
+    /** Prepare the ordinary daytime channel for Android settings without sending any alert. */
+    internal fun prepareDaytimeTaskChannel(context: Context): String {
+        val settings = UserProfileRepository.getSettings(context)
+        return ensureChannel(context, Module.TASKS, "Task reminders",
+            NotificationManager.IMPORTANCE_HIGH, soundKey(settings, false))
+    }
+
+    internal fun daytimeTaskChannelId(settings: AppSettings): String =
+        channelIdFor(Module.TASKS, soundKey(settings, false), NotificationManager.IMPORTANCE_HIGH)
+
+    private fun ensureChannel(context: Context, module: Module, label: String, importance: Int, sound: String): String {
+        val channelId = channelIdFor(module, sound, importance)
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val attributes = AudioAttributes.Builder()
+            .setUsage(if (sound == "alarm") AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_NOTIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        val soundUri: Uri? = when (sound) {
+            "quiet", "silent" -> null
+            "system" -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            "alarm" -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            else -> Uri.parse("android.resource://${context.packageName}/raw/lifetrack_chime")
+        }
+        manager.createNotificationChannel(
+            NotificationChannel(channelId, "$label · ${sound.replaceFirstChar { it.uppercase() }}", importance).apply {
+                description = "LifeTrack $label notifications"
+                setSound(soundUri, attributes)
+                enableVibration(sound != "quiet" && sound != "silent")
+            }
+        )
+        return channelId
+    }
+
     fun builder(
         context: Context,
         module: Module,
@@ -78,33 +122,8 @@ object NotificationPolicy {
     ): NotificationCompat.Builder {
         val settings = UserProfileRepository.getSettings(context)
         val quiet = inQuietHours(settings)
-        val sound = if (quiet) "quiet" else settings.notificationSound.lowercase().let {
-            if (it in setOf("system", "silent", "alarm")) it else "chime"
-        }
-        // v2 channel IDs intentionally migrate from the immutable old channel sound settings.
-        val importanceTier = if (importance >= NotificationManager.IMPORTANCE_HIGH) "high" else "normal"
-        val channelId = "lifetrack_${module.name.lowercase()}_v2_${sound}_$importanceTier"
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val attributes = AudioAttributes.Builder()
-                .setUsage(if (sound == "alarm") AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_NOTIFICATION)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-            val soundUri: Uri? = when (sound) {
-                "quiet", "silent" -> null
-                "system" -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                "alarm" -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                else -> Uri.parse("android.resource://${context.packageName}/raw/lifetrack_chime")
-            }
-            manager.createNotificationChannel(
-                NotificationChannel(channelId, "$channelLabel · ${sound.replaceFirstChar { it.uppercase() }}", importance).apply {
-                    description = "LifeTrack $channelLabel notifications"
-                    setSound(soundUri, attributes)
-                    enableVibration(!quiet && sound != "silent")
-                }
-            )
-        }
+        val sound = soundKey(settings, quiet)
+        val channelId = ensureChannel(context, module, channelLabel, importance, sound)
         return NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_lifetrack_notification)
             .setLargeIcon(BitmapFactory.decodeResource(context.resources, R.drawable.ic_lifetrack_logo,

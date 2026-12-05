@@ -20,6 +20,13 @@ class EngineeringAlarmSetupTest {
         assertEquals("Chime", EngineeringAlarmSetup.enabledSettings(old, "invalid").notificationSound)
     }
 
+    @Test fun daytimeChannelDoesNotTargetQuietChannel() {
+        val settings = AppSettings(notificationSound = "Chime", quietHoursEnabled = true)
+        assertEquals("lifetrack_tasks_v2_chime_high", NotificationPolicy.daytimeTaskChannelId(settings))
+        assertEquals("lifetrack_tasks_v2_alarm_high", NotificationPolicy.daytimeTaskChannelId(settings.copy(notificationSound = "Alarm")))
+        assertEquals("lifetrack_tasks_v2_silent_high", NotificationPolicy.daytimeTaskChannelId(settings.copy(notificationSound = "Silent")))
+    }
+
     @Test fun testAlarmHandlesMidnightAndUsesNormalScheduler() {
         val now = LocalDateTime.of(2026, 12, 7, 23, 59, 45)
         val task = EngineeringAlarmSetup.testTask(now)
