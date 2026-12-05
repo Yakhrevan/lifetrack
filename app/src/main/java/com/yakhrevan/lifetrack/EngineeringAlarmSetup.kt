@@ -12,7 +12,7 @@ internal object EngineeringAlarmSetup {
         notifyTasks = true,
         notifyStudy = true,
         preciseTaskAlarms = true,
-        notificationSound = sound.takeIf { it in listOf("Chime", "Alarm", "System", "Silent") } ?: "Chime"
+        notificationSound = sound.takeIf { it in listOf("Chime", "Alarm", "Voice", "System", "Silent") } ?: "Chime"
     )
 
     fun testTask(now: LocalDateTime): TaskItem {

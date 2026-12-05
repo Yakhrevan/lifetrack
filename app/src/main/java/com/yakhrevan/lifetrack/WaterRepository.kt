@@ -332,7 +332,10 @@ object WaterRepository {
         val profileTarget = Goals.waterTarget(context)
 
         if (jsonStr.isNullOrBlank()) {
-            return WaterSettings(dailyGoalMl = profileTarget)
+            val legacy = context.getSharedPreferences("lifetrack_profile", Context.MODE_PRIVATE)
+            return WaterSettings(dailyGoalMl = profileTarget,
+                remindersEnabled = legacy.getBoolean("water_reminders_enabled", false),
+                reminderIntervalMinutes = legacy.getInt("reminder_interval", 120).coerceIn(15, 360))
         }
 
         return runCatching {
@@ -369,6 +372,7 @@ object WaterRepository {
     }
 
     fun saveSettings(context: Context, settings: WaterSettings) {
+        val previous = loadSettings(context)
         val arr = JSONArray()
         settings.quickAddPresets.forEach { arr.put(it) }
 
@@ -401,7 +405,13 @@ object WaterRepository {
         Goals.save(context, settings.dailyGoalMl, Goals.studyTarget(context))
 
         // Schedule or update background reminders
-        scheduleWaterReminders(context, settings.reminderIntervalMinutes, settings.remindersEnabled)
+        context.getSharedPreferences("lifetrack_profile", Context.MODE_PRIVATE).edit()
+            .putBoolean("water_reminders_enabled", settings.remindersEnabled)
+            .putInt("reminder_interval", settings.reminderIntervalMinutes).apply()
+        if (previous.snoozeUntilMs > 0L && settings.snoozeUntilMs == 0L)
+            androidx.work.WorkManager.getInstance(context).cancelUniqueWork("lifetrack-water-snooze")
+        scheduleWaterReminders(context, settings.reminderIntervalMinutes, settings.remindersEnabled,
+            replace = previous.reminderIntervalMinutes != settings.reminderIntervalMinutes || previous.remindersEnabled != settings.remindersEnabled)
     }
 
     // ------------------------------------------

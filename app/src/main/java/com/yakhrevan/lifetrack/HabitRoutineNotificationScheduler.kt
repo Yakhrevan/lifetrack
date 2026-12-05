@@ -113,7 +113,7 @@ class HabitRoutineReminderWorker(
             .addAction(android.R.drawable.ic_lock_idle_alarm, "Snooze ${snoozeMinutes}m", snoozePendingIntent)
             .build()
 
-        manager.notify(notificationId, notification)
+        NotificationPolicy.post(applicationContext, module, notificationId, notification)
         NotificationHistoryRepository.record(applicationContext,
             if (type == "habit") "Habits" else "Routines", itemId, title, "DELIVERED")
 

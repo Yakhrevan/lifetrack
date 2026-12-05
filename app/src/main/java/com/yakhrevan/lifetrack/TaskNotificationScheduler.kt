@@ -96,7 +96,7 @@ class TaskReminderWorker(
             .addAction(android.R.drawable.ic_lock_idle_alarm, "Snooze ${snoozeMinutes}m", snoozePendingIntent)
             .build()
 
-        manager.notify(taskId.hashCode(), notification)
+        NotificationPolicy.post(applicationContext, NotificationPolicy.Module.TASKS, taskId.hashCode(), notification)
         NotificationHistoryRepository.record(applicationContext, "Tasks", taskId, currentTask.title, "DELIVERED")
 
         val followUpStage = inputData.getInt(KEY_FOLLOW_UP_STAGE, 0)

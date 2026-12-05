@@ -23,28 +23,12 @@ class WaterReminderWorker(context: Context, params: WorkerParameters) : Coroutin
     override suspend fun doWork(): Result {
         if (!NotificationPolicy.canNotify(applicationContext, NotificationPolicy.Module.WATER)) return Result.success()
         val settings = WaterRepository.loadSettings(applicationContext)
-        if (!settings.remindersEnabled) return Result.success()
-
-        // 1. Check snooze
-        if (settings.snoozeUntilMs > System.currentTimeMillis()) {
-            return Result.success()
-        }
-
-        // 2. Check active hours & quiet hours
-        val currentHour = LocalTime.now().hour
-        if (settings.quietHoursEnabled) {
-            if (currentHour < settings.activeStartHour || currentHour >= settings.activeEndHour) {
-                return Result.success()
-            }
-        }
-
-        // 3. Check if daily goal is already met today (avoid pestering user once target is completed)
         val todayStr = java.time.LocalDate.now().toString()
-        val entries = WaterRepository.loadEntries(applicationContext)
-        val todayTotal = entries.filter { it.date == todayStr }.sumOf { it.amountMl }
-        if (todayTotal >= settings.dailyGoalMl) {
-            return Result.success()
-        }
+        val todayTotal = WaterRepository.loadEntries(applicationContext).filter { it.date == todayStr }.sumOf { it.amountMl }
+        val now = System.currentTimeMillis()
+        val deliveryPrefs = applicationContext.getSharedPreferences("lifetrack_water_delivery", Context.MODE_PRIVATE)
+        if (!WaterReminderPolicy.shouldNotify(settings, LocalTime.now().hour, now, todayTotal,
+                deliveryPrefs.getLong("last_alert", 0L))) return Result.success()
 
         // 4. Android 13+ Notification Permission check
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -90,6 +74,8 @@ class WaterReminderWorker(context: Context, params: WorkerParameters) : Coroutin
             .setAutoCancel(true)
             .addAction(android.R.drawable.ic_input_add, "+250 ml", log250Pending)
             .addAction(android.R.drawable.ic_input_add, "+500 ml", log500Pending)
+            .addAction(android.R.drawable.ic_lock_idle_alarm, "Snooze ${settings.snoozeMinutes}m",
+                LifeTrackNotificationReceiver.createWaterSnoozePendingIntent(applicationContext))
 
         if (pendingIntent != null) {
             notificationBuilder.setContentIntent(pendingIntent)
@@ -98,7 +84,8 @@ class WaterReminderWorker(context: Context, params: WorkerParameters) : Coroutin
         val notification = notificationBuilder.build()
 
         return try {
-            NotificationManagerCompat.from(applicationContext).notify(4102, notification)
+            NotificationPolicy.post(applicationContext, NotificationPolicy.Module.WATER, 4102, notification)
+            deliveryPrefs.edit().putLong("last_alert", now).apply()
             NotificationHistoryRepository.record(applicationContext, "Water", "daily_water", "Hydration reminder", "DELIVERED")
             Result.success()
         } catch (_: SecurityException) {
@@ -107,28 +94,33 @@ class WaterReminderWorker(context: Context, params: WorkerParameters) : Coroutin
     }
 }
 
-fun scheduleWaterReminders(context: Context, intervalMinutes: Int, enabled: Boolean) {
+fun scheduleWaterReminders(context: Context, intervalMinutes: Int, enabled: Boolean, replace: Boolean = true) {
     if (!enabled) {
         WorkManager.getInstance(context).cancelUniqueWork("lifetrack-water-reminders")
+        WorkManager.getInstance(context).cancelUniqueWork("lifetrack-water-snooze")
+        NotificationManagerCompat.from(context).cancel(4102)
         return
     }
     val safeInterval = intervalMinutes.coerceIn(15, 360)
-    val request = PeriodicWorkRequestBuilder<WaterReminderWorker>(safeInterval.toLong(), TimeUnit.MINUTES).build()
+    val request = PeriodicWorkRequestBuilder<WaterReminderWorker>(safeInterval.toLong(), TimeUnit.MINUTES)
+        .setInitialDelay(safeInterval.toLong(), TimeUnit.MINUTES).build()
     WorkManager.getInstance(context).enqueueUniquePeriodicWork(
         "lifetrack-water-reminders",
-        ExistingPeriodicWorkPolicy.UPDATE,
+        if (replace) ExistingPeriodicWorkPolicy.UPDATE else ExistingPeriodicWorkPolicy.KEEP,
         request
     )
 }
 
 fun snoozeWaterReminder(context: Context, snoozeMinutes: Int = 30) {
     val settings = WaterRepository.loadSettings(context)
-    val snoozeUntil = System.currentTimeMillis() + (snoozeMinutes * 60_000L)
+    if (!settings.remindersEnabled) return
+    val minutes = snoozeMinutes.coerceIn(5, 120)
+    val snoozeUntil = System.currentTimeMillis() + (minutes * 60_000L)
     WaterRepository.saveSettings(context, settings.copy(snoozeUntilMs = snoozeUntil))
 
     // Schedule a one-time reminder when snooze expires
     val snoozeRequest = OneTimeWorkRequestBuilder<WaterReminderWorker>()
-        .setInitialDelay(snoozeMinutes.toLong(), TimeUnit.MINUTES)
+        .setInitialDelay(minutes.toLong(), TimeUnit.MINUTES)
         .build()
     WorkManager.getInstance(context).enqueueUniqueWork(
         "lifetrack-water-snooze",

@@ -77,8 +77,8 @@ internal fun EngineeringAlarmSetupCard() {
                 channel.sound == null -> "Daytime sound: muted in Android"
                 else -> "Daytime channel: high importance and sound configured; test on your phone"
             })
-            Text("Select a sound. Alarm uses the phone alarm tone; Chime uses LifeTrack's own sound. Setup enables Task and Study reminders and precise task timing, adds missing routine tasks, and preserves quiet hours.")
-            listOf("Chime", "Alarm", "System", "Silent").forEach { option ->
+            Text("Select a sound. Voice announces the reminder using an installed offline English voice; Chime uses LifeTrack's own sound. Setup enables Task and Study reminders and precise task timing, adds missing routine tasks, and preserves quiet hours.")
+            listOf("Chime", "Alarm", "Voice", "System", "Silent").forEach { option ->
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     RadioButton(selected = sound == option, onClick = { sound = option })
                     TextButton(onClick = { sound = option }) { Text(option) }
