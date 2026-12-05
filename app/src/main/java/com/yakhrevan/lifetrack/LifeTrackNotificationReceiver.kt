@@ -34,7 +34,8 @@ class LifeTrackNotificationReceiver : BroadcastReceiver() {
     }
 
     private fun handleLogWater(context: Context, intent: Intent) {
-        val amountMl = intent.getIntExtra(EXTRA_AMOUNT_ML, 250)
+        val amountMl = intent.getIntExtra(EXTRA_AMOUNT_ML, 0)
+        if (amountMl !in listOf(250, 500)) return
         val notifId = intent.getIntExtra(EXTRA_NOTIF_ID, 4102)
 
         // 1. Log water intake in repository
@@ -71,6 +72,7 @@ class LifeTrackNotificationReceiver : BroadcastReceiver() {
             val goalReachedNotif = NotificationPolicy.builder(context, NotificationPolicy.Module.WATER, "Hydration reminders")
                 .setContentTitle("🎉 Daily Hydration Goal Reached!")
                 .setContentText("You reached ${todayTotal}ml today. Fantastic job staying hydrated!")
+                .setSilent(true)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setAutoCancel(true)
                 .build()
@@ -97,6 +99,7 @@ class LifeTrackNotificationReceiver : BroadcastReceiver() {
                 .setContentTitle("💧 Hydration Updated (+${amountMl}ml)")
                 .setContentText("Current: ${todayTotal}ml • ${remainingMl}ml remaining to goal")
                 .setStyle(NotificationCompat.BigTextStyle().bigText("Keep it up! Total logged today: ${todayTotal}ml. Remaining: ${remainingMl}ml."))
+                .setSilent(true)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setAutoCancel(true)
                 .apply {
@@ -104,6 +107,7 @@ class LifeTrackNotificationReceiver : BroadcastReceiver() {
                 }
                 .addAction(android.R.drawable.ic_input_add, "+250 ml", log250Pending)
                 .addAction(android.R.drawable.ic_input_add, "+500 ml", log500Pending)
+                .addAction(android.R.drawable.ic_lock_idle_alarm, "Snooze ${settings.snoozeMinutes}m", createWaterSnoozePendingIntent(context))
                 .build()
 
             manager.notify(notifId, updatedNotification)
@@ -112,7 +116,7 @@ class LifeTrackNotificationReceiver : BroadcastReceiver() {
 
     private fun handleSnoozeWater(context: Context, intent: Intent) {
         val notifId = intent.getIntExtra(EXTRA_NOTIF_ID, 4102)
-        val minutes = NotificationPolicy.snoozeMinutes(context)
+        val minutes = WaterRepository.loadSettings(context).snoozeMinutes
         snoozeWaterReminder(context, minutes)
 
         NotificationManagerCompat.from(context).cancel(notifId)
@@ -223,6 +227,13 @@ class LifeTrackNotificationReceiver : BroadcastReceiver() {
         const val EXTRA_REMINDER_MESSAGE = "extra_reminder_message"
         const val EXTRA_REMINDER_ID = "extra_reminder_id"
         const val EXTRA_CALENDAR_EVENT_ID = "extra_calendar_event_id"
+
+        fun createWaterSnoozePendingIntent(context: Context): PendingIntent =
+            PendingIntent.getBroadcast(context, 5103,
+                Intent(context, LifeTrackNotificationReceiver::class.java).apply {
+                    action = ACTION_SNOOZE_WATER
+                    putExtra(EXTRA_NOTIF_ID, 4102)
+                }, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
         fun createWaterActionPendingIntent(
             context: Context,

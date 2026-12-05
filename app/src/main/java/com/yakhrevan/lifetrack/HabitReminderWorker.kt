@@ -18,7 +18,7 @@ class HabitReminderWorker(context: Context, params: WorkerParameters) : Worker(c
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .build()
-        manager.notify(4201, notification)
+        NotificationPolicy.post(applicationContext, NotificationPolicy.Module.HABITS, 4201, notification)
         return Result.success()
     }
 }

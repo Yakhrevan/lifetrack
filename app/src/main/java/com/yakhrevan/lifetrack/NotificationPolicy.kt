@@ -72,7 +72,7 @@ object NotificationPolicy {
 
     private fun soundKey(settings: AppSettings, quiet: Boolean): String =
         if (quiet) "quiet" else settings.notificationSound.lowercase().let {
-            if (it in setOf("system", "silent", "alarm")) it else "chime"
+            if (it in setOf("system", "silent", "alarm", "voice")) it else "chime"
         }
 
     internal fun channelIdFor(module: Module, sound: String, importance: Int): String {
@@ -112,6 +112,15 @@ object NotificationPolicy {
             }
         )
         return channelId
+    }
+
+    /** Post a normal notification first; optional speech never replaces its visible/chime fallback. */
+    fun post(context: Context, module: Module, id: Int, notification: android.app.Notification) {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(id, notification)
+        if (UserProfileRepository.getSettings(context).notificationSound == "Voice") {
+            VoiceReminderWorker.enqueue(context, module, id, notification)
+        }
     }
 
     fun builder(

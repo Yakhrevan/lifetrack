@@ -34,7 +34,7 @@ class RoutineReminderWorker(context: Context, params: WorkerParameters) : Corout
             .setStyle(NotificationCompat.BigTextStyle().bigText("Your scheduled routine is ready: $name"))
             .setAutoCancel(true)
             .build()
-        manager.notify(name.hashCode(), notification)
+        NotificationPolicy.post(applicationContext, NotificationPolicy.Module.ROUTINES, name.hashCode(), notification)
         return Result.success()
     }
     companion object { const val KEY_NAME = "routine_name" }

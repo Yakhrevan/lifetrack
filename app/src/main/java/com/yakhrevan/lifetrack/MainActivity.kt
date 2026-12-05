@@ -343,12 +343,17 @@ class MainActivity:ComponentActivity(){
     var selectedAppearance by remember { mutableStateOf(if (LifeTrackColors.darkMode.value) "Dark" else "Light") }
     var insightFrom by remember { mutableStateOf(SimpleDateFormat("yyyy-MM-01", Locale.US).format(Date())) }
     var insightTo by remember { mutableStateOf(SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())) }
-    var remindersEnabled by remember { mutableStateOf(profilePrefs.getBoolean("water_reminders_enabled",false)) }
-    var reminderInterval by remember { mutableIntStateOf(profilePrefs.getInt("reminder_interval",60).coerceIn(15,240)) }
+    var remindersEnabled by remember { mutableStateOf(WaterRepository.loadSettings(context).remindersEnabled) }
+    var reminderInterval by remember { mutableIntStateOf(WaterRepository.loadSettings(context).reminderIntervalMinutes) }
+    LaunchedEffect(page) {
+        val waterSettings = WaterRepository.loadSettings(context)
+        remindersEnabled = waterSettings.remindersEnabled
+        reminderInterval = waterSettings.reminderIntervalMinutes
+    }
     val waterNotificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         remindersEnabled = granted
         profilePrefs.edit().putBoolean("water_reminders_enabled", granted).putInt("reminder_interval", reminderInterval).apply()
-        scheduleWaterReminders(context, reminderInterval, granted)
+        WaterRepository.saveSettings(context, WaterRepository.loadSettings(context).copy(remindersEnabled = granted, reminderIntervalMinutes = reminderInterval))
     }
     var waterGoal by remember { mutableIntStateOf(Goals.waterTarget(context)) }
     var studyGoal by remember { mutableIntStateOf(Goals.studyTarget(context)) }
@@ -827,7 +832,7 @@ class MainActivity:ComponentActivity(){
                 studyGoal = profile.studyGoalMinutes
                 remindersEnabled = profile.remindersEnabled
                 reminderInterval = profile.reminderIntervalMinutes
-                scheduleWaterReminders(context, reminderInterval, remindersEnabled)
+                WaterRepository.saveSettings(context, WaterRepository.loadSettings(context).copy(remindersEnabled = remindersEnabled, reminderIntervalMinutes = reminderInterval, dailyGoalMl = waterGoal))
                 page = profileReturnPage
             },
                 onSkip = {
@@ -1197,7 +1202,7 @@ class MainActivity:ComponentActivity(){
                                             .putBoolean("water_reminders_enabled", enabled)
                                             .putInt("reminder_interval", reminderInterval)
                                             .apply()
-                                        scheduleWaterReminders(context,reminderInterval,enabled)
+                                        WaterRepository.saveSettings(context, WaterRepository.loadSettings(context).copy(remindersEnabled = enabled, reminderIntervalMinutes = reminderInterval))
                                     }
                                 })
                             }
@@ -1210,7 +1215,7 @@ class MainActivity:ComponentActivity(){
                                             .putBoolean("water_reminders_enabled", remindersEnabled)
                                             .putInt("reminder_interval", minutes)
                                             .apply()
-                                        scheduleWaterReminders(context,minutes,remindersEnabled)
+                                        WaterRepository.saveSettings(context, WaterRepository.loadSettings(context).copy(remindersEnabled = remindersEnabled, reminderIntervalMinutes = minutes))
                                     },label={Text(if(minutes<60) "${minutes} min" else "${minutes/60} hr")})
                                 }
                             }
@@ -1415,8 +1420,8 @@ class MainActivity:ComponentActivity(){
                         selectedAppearance = restoredThemeMode
                         waterGoal = Goals.waterTarget(context)
                         studyGoal = Goals.studyTarget(context)
-                        remindersEnabled = profilePrefs.getBoolean("water_reminders_enabled", false)
-                        reminderInterval = profilePrefs.getInt("reminder_interval", 60).coerceIn(15, 240)
+                        remindersEnabled = WaterRepository.loadSettings(context).remindersEnabled
+                        reminderInterval = WaterRepository.loadSettings(context).reminderIntervalMinutes
                         scheduleWaterReminders(context, reminderInterval, remindersEnabled)
                     }
                     pendingRestore = null

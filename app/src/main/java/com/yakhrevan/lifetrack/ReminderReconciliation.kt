@@ -34,6 +34,8 @@ class ReminderReconciliationWorker(
             .forEach { TaskNotificationScheduler.reconcileTaskReminder(context, it) }
 
         CalendarEventNotificationScheduler.reconcile(context, CalendarStorage.load(context))
+        val water = WaterRepository.loadSettings(context)
+        scheduleWaterReminders(context, water.reminderIntervalMinutes, water.remindersEnabled, replace = false)
         Result.success()
     }.getOrElse {
         Result.retry()

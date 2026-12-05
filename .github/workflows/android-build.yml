@@ -10,6 +10,7 @@ on:
       - feature/lifetrack-v12-phase4a-qa
       - feature/lifetrack-v12-phase4b-release
       - feature/lifetrack-v12-phase4c-data-safety
+      - feature/lifetrack-voice-water-uat
   pull_request:
     branches:
       - main

@@ -29,7 +29,7 @@ class ScreenTimeReminderWorker(context: Context, params: WorkerParameters) : Cor
             .build()
 
         return try {
-            NotificationManagerCompat.from(applicationContext).notify(4105, notification)
+            NotificationPolicy.post(applicationContext, NotificationPolicy.Module.WELLBEING, 4105, notification)
             NotificationHistoryRepository.record(applicationContext, "Digital Wellbeing", "screen_break", "Time for a break", "DELIVERED")
             Result.success()
         } catch (_: SecurityException) {
@@ -49,7 +49,7 @@ class FocusCompletionWorker(context: Context, params: WorkerParameters) : Corout
             .build()
 
         return try {
-            NotificationManagerCompat.from(applicationContext).notify(4106, notification)
+            NotificationPolicy.post(applicationContext, NotificationPolicy.Module.STUDY, 4106, notification)
             NotificationHistoryRepository.record(applicationContext, "Study", "focus_complete", "Focus complete", "DELIVERED")
             Result.success()
         } catch (_: SecurityException) {

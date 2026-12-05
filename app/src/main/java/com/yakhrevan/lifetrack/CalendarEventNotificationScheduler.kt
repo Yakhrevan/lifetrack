@@ -211,7 +211,7 @@ class CalendarEventReminderWorker(
             val snoozePending = LifeTrackNotificationReceiver.createCalendarEventSnoozePendingIntent(
                 applicationContext, item.id, notificationId, notificationId + 1
             )
-            notificationManager.notify(
+            NotificationPolicy.post(applicationContext, NotificationPolicy.Module.CALENDAR,
                 notificationId,
                 NotificationPolicy.builder(applicationContext, NotificationPolicy.Module.CALENDAR, "Calendar reminders", NotificationManager.IMPORTANCE_HIGH)
                     .setContentTitle(item.title)

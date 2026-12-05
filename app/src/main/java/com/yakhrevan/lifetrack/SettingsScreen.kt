@@ -692,7 +692,7 @@ fun NotificationSettingsScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Notification sound", color = TextWhite, fontWeight = FontWeight.SemiBold)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("Chime", "Alarm", "System", "Silent").forEach { sound ->
+                            listOf("Chime", "Alarm", "Voice", "System", "Silent").forEach { sound ->
                                 FilterChip(
                                     selected = settings.notificationSound == sound,
                                     onClick = { onUpdate(settings.copy(notificationSound = sound)) },
@@ -700,7 +700,7 @@ fun NotificationSettingsScreen(
                                 )
                             }
                         }
-                        Text("LifeTrack chime, phone alarm tone, default notification sound, or silent. Android system channel overrides still apply.", color = TextMuted, fontSize = 11.sp)
+                        Text("LifeTrack chime, phone alarm tone, offline voice with chime fallback, default notification sound, or silent. Android system channel overrides still apply.", color = TextMuted, fontSize = 11.sp)
                     }
                 }
                 item {
@@ -713,7 +713,7 @@ fun NotificationSettingsScreen(
                                 .setContentText("Your reminder sound and logo are ready")
                                 .build()
                             try {
-                                NotificationManagerCompat.from(context).notify(90011, test)
+                                NotificationPolicy.post(context, NotificationPolicy.Module.TASKS, 90011, test)
                             } catch (_: SecurityException) {
                                 Toast.makeText(context, "Android blocked notification permission", Toast.LENGTH_LONG).show()
                             }

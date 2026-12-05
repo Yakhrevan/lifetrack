@@ -37,7 +37,7 @@ class StudyReminderWorker(context: Context, params: WorkerParameters) : Coroutin
             .setAutoCancel(true)
             .build()
 
-        manager.notify(reminderType.hashCode(), notification)
+        NotificationPolicy.post(applicationContext, NotificationPolicy.Module.STUDY, reminderType.hashCode(), notification)
         NotificationHistoryRepository.record(applicationContext, "Study", reminderType, title, "DELIVERED")
         return Result.success()
     }
