@@ -852,6 +852,7 @@ private fun StudyDashboardContent(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item { EngineeringLearningPlanCard() }
+        item { AdaptiveLearningCard(logs, topics, today) }
 
         // 1. Header
         item {

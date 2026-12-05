@@ -91,6 +91,11 @@ internal fun EngineeringAlarmSetupCard() {
                 version++
                 feedback = "Alarm preferences saved; $count missing learning tasks added. Complete Android permissions below."
             }, modifier = Modifier.fillMaxWidth()) { Text("Set up routine & alarms") }
+            var ring by remember { mutableStateOf(PersistentLearningAlarmService.enabled(context)) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Switch(checked = ring, onCheckedChange = { ring = it; PersistentLearningAlarmService.setEnabled(context, it) })
+                Text("Ring study alarms until stopped (max 2 min; requires exact access)")
+            }
             if (!notify) {
                 OutlinedButton(onClick = {
                     if (Build.VERSION.SDK_INT >= 33 &&
@@ -120,7 +125,7 @@ internal fun EngineeringAlarmSetupCard() {
                 feedback = "Test scheduled for ${task.dueDate} ${task.reminderTime}. It uses the same delivery path as learning tasks. Lock your screen to test."
             }) { Text("Schedule test alarm (1–2 min)") }
             if (feedback.isNotEmpty()) Text(feedback, style = MaterialTheme.typography.bodySmall)
-            Text("Android Do Not Disturb, channel settings, battery restrictions and exact-alarm access still apply. The alert is an audible notification, not a continuously ringing clock alarm. Test tasks can be deleted in Tasks.", style = MaterialTheme.typography.bodySmall)
+            Text("Android Do Not Disturb, channel settings, battery restrictions and exact-alarm access still apply. Optional ringing applies to exact engineering learning task alarms only; fallback reminders remain ordinary notifications. Test tasks can be deleted in Tasks.", style = MaterialTheme.typography.bodySmall)
         }
     }
 }

@@ -61,6 +61,6 @@ class PreciseTaskAlarmReceiver : BroadcastReceiver() {
             .putString(TaskReminderWorker.KEY_EXPECTED_TIME, intent.getStringExtra("expected_time"))
             .putString(TaskReminderWorker.KEY_OCCURRENCE_DATE, intent.getStringExtra("occurrence_date"))
             .build()
-        TaskReminderWorker.deliver(context.applicationContext, data)
+        TaskReminderWorker.deliver(context.applicationContext, data, fromExactAlarm = true)
     }
 }
