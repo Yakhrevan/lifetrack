@@ -30,7 +30,7 @@ class StudyReminderWorker(context: Context, params: WorkerParameters) : Coroutin
             else -> Pair("Time to Study!", "Stay consistent with your learning goals. Start a focus session now.")
         }
 
-        val notification = NotificationPolicy.builder(applicationContext, NotificationPolicy.Module.STUDY, "Study and focus reminders")
+        val notification = NotificationPolicy.builder(applicationContext, NotificationPolicy.Module.STUDY, "Study and focus reminders", NotificationManager.IMPORTANCE_HIGH)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))

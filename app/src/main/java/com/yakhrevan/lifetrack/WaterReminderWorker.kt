@@ -82,11 +82,11 @@ class WaterReminderWorker(context: Context, params: WorkerParameters) : Coroutin
             5102
         )
 
-        val notificationBuilder = NotificationPolicy.builder(applicationContext, NotificationPolicy.Module.WATER, "Hydration reminders")
+        val notificationBuilder = NotificationPolicy.builder(applicationContext, NotificationPolicy.Module.WATER, "Hydration reminders", NotificationManager.IMPORTANCE_HIGH)
             .setContentTitle("LifeTrack · Hydration Moment")
             .setContentText("Time for a refreshing drink. $remainingFormatted to reach your daily goal.")
             .setStyle(NotificationCompat.BigTextStyle().bigText("Take a mindful sip of water or herbal tea. Keeping hydrated throughout the day supports focus, energy, and overall wellbeing!"))
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .addAction(android.R.drawable.ic_input_add, "+250 ml", log250Pending)
             .addAction(android.R.drawable.ic_input_add, "+500 ml", log500Pending)

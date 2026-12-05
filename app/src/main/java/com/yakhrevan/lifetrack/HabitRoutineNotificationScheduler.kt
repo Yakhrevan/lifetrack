@@ -102,11 +102,11 @@ class HabitRoutineReminderWorker(
         )
 
         val snoozeMinutes = NotificationPolicy.snoozeMinutes(applicationContext)
-        val notification = NotificationPolicy.builder(applicationContext, module, if (type == "routine") "Routine reminders" else "Habit reminders")
+        val notification = NotificationPolicy.builder(applicationContext, module, if (type == "routine") "Routine reminders" else "Habit reminders", NotificationManager.IMPORTANCE_HIGH)
             .setContentTitle(title)
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
             .addAction(android.R.drawable.checkbox_on_background, "Mark Done", donePendingIntent)

@@ -851,6 +851,8 @@ private fun StudyDashboardContent(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        item { EngineeringLearningPlanCard() }
+
         // 1. Header
         item {
             Row(

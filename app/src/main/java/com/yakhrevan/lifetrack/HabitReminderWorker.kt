@@ -12,10 +12,10 @@ class HabitReminderWorker(context: Context, params: WorkerParameters) : Worker(c
     override fun doWork(): Result {
         if (!NotificationPolicy.canNotify(applicationContext, NotificationPolicy.Module.HABITS)) return Result.success()
         val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val notification = NotificationPolicy.builder(applicationContext, NotificationPolicy.Module.HABITS, "Habit reminders")
+        val notification = NotificationPolicy.builder(applicationContext, NotificationPolicy.Module.HABITS, "Habit reminders", NotificationManager.IMPORTANCE_HIGH)
             .setContentTitle("LifeTrack habit reminder")
             .setContentText("Take a moment to check in with your routine.")
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .build()
         manager.notify(4201, notification)

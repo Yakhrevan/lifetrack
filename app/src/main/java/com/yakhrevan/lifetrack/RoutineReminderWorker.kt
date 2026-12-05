@@ -28,7 +28,7 @@ class RoutineReminderWorker(context: Context, params: WorkerParameters) : Corout
             return Result.success()
         }
         val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val notification = NotificationPolicy.builder(applicationContext, NotificationPolicy.Module.ROUTINES, "Routine reminders")
+        val notification = NotificationPolicy.builder(applicationContext, NotificationPolicy.Module.ROUTINES, "Routine reminders", NotificationManager.IMPORTANCE_HIGH)
             .setContentTitle("LifeTrack routine")
             .setContentText("Time for: $name")
             .setStyle(NotificationCompat.BigTextStyle().bigText("Your scheduled routine is ready: $name"))

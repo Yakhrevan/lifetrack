@@ -21,10 +21,10 @@ class ScreenTimeReminderWorker(context: Context, params: WorkerParameters) : Cor
         val config = ScreenTimeRepository.loadRemindersConfig(applicationContext)
         if (!config.breakRemindersEnabled) return Result.success()
 
-        val notification = NotificationPolicy.builder(applicationContext, NotificationPolicy.Module.WELLBEING, "Screen time and breaks")
+        val notification = NotificationPolicy.builder(applicationContext, NotificationPolicy.Module.WELLBEING, "Screen time and breaks", NotificationManager.IMPORTANCE_HIGH)
             .setContentTitle("LifeTrack · Time for a Break")
             .setContentText("You've been active on your screen. Take a short ${config.breakDurationMinutes}-minute breather!")
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .build()
 
