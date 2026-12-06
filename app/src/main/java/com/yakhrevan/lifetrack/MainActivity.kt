@@ -299,7 +299,7 @@ class MainActivity:ComponentActivity(){
             BackupSyncScheduler.scheduleDailyBackup(context)
         }
     }
-    val initialPage = if (profilePrefs.getBoolean("setup_complete", false)) "Home" else "Setup"
+    val initialPage = if (profilePrefs.getBoolean("setup_complete", false) || profilePrefs.getBoolean("profile_saved", false) || logs.isNotEmpty()) "Home" else "Setup"
     var profileName by remember { mutableStateOf(profilePrefs.getString("profile_name", null) ?: profilePrefs.getString("name", "") ?: "") }
     var page by remember { mutableStateOf(initialPage) }
     val backstack = remember { mutableStateListOf(initialPage) }
@@ -394,11 +394,10 @@ class MainActivity:ComponentActivity(){
         if (uri != null) {
             val passphrase = manualBackupPassphrase
             manualBackupPassphrase = null
-            val snapshotEntries = logs.toList()
             backupScope.launch {
                 val result = withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching {
                     val password = requireNotNull(passphrase) { "Backup passphrase was not provided." }
-                    val sealed = PortableBackupCrypto.encrypt(LifeTrackBackup.encode(context, snapshotEntries), password)
+                    val sealed = PortableBackupCrypto.encrypt(LifeTrackBackup.encode(context, repository.loadEntries()), password)
                     val output = context.contentResolver.openOutputStream(uri) ?: error("Unable to create the backup file.")
                     output.bufferedWriter().use { it.write(sealed) }
                     val verified = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
@@ -446,6 +445,23 @@ class MainActivity:ComponentActivity(){
     }
     val today=SimpleDateFormat("yyyy-MM-dd",Locale.US).format(Date())
     val systemInDark = isSystemInDarkTheme()
+
+    fun refreshAfterRestore() {
+        logs = repository.loadEntries()
+        MoneyCategory.load(context)
+        profileName = UserProfileRepository.getProfile(context).displayName
+        val settings = UserProfileRepository.getSettings(context)
+        selectedAppearance = settings.themeMode
+        LifeTrackColors.applySettings(if (settings.themeMode == "System") settings.copy(themeMode = if (systemInDark) "Dark" else "Light") else settings)
+        waterGoal = Goals.waterTarget(context)
+        studyGoal = Goals.studyTarget(context)
+        val hydration = WaterRepository.loadSettings(context)
+        remindersEnabled = hydration.remindersEnabled
+        reminderInterval = hydration.reminderIntervalMinutes
+        appRefreshToken++
+        if (page == "Setup") { backstack.clear(); backstack.add("Home"); page = "Home" }
+        LifeTrackWidgetUpdater.updateAll(context)
+    }
 
     val navigateTo: (String) -> Unit = { dest ->
         showQuickAdd = false
@@ -983,7 +999,8 @@ class MainActivity:ComponentActivity(){
             "Backup & Sync", "Cloud Backup" -> BackupSyncScreen(
                 modifier = Modifier.fillMaxSize().padding(padding),
                 onNavigateBack = navigateBack,
-                onImportBackupFile = { restoreBackupLauncher.launch(arrayOf("application/json", "text/json", "*/*")) }
+                onImportBackupFile = { restoreBackupLauncher.launch(arrayOf("application/json", "text/json", "*/*")) },
+                onRestoreComplete = { refreshAfterRestore() }
             )
             "More" -> {
                 // More is a floating launcher, not a full-screen destination.
@@ -1273,7 +1290,7 @@ class MainActivity:ComponentActivity(){
                         navigateTo("Tasks")
                     }
                     "Water" -> {
-                        WaterRepository.addEntry(context, 250, DrinkType.WATER, "Quick add")
+                        WaterRepository.addEntry(context, 250, DrinkType.WATER, note = "Quick add")
                         appRefreshToken++
                         LifeTrackWidgetUpdater.updateAll(context)
                         android.widget.Toast.makeText(context, "+250 ml water logged", android.widget.Toast.LENGTH_SHORT).show()
@@ -1392,28 +1409,8 @@ class MainActivity:ComponentActivity(){
                         pendingRestore = null
                         return@TextButton
                     }
-                    logs = safeRestoredEntries
-                    if (restored.preferences != null) RoutineReminderScheduler.cancelAllCurrent(context)
-                    LifeTrackWidgetUpdater.updateAll(context)
-                    if (restored.preferences != null) {
-                        // Preferences alone do not recreate WorkManager jobs; reschedule enabled routines.
-                        RoutineReminderScheduler.restoreEnabled(context)
-                        MoneyCategory.load(context)
-                        profileName = profilePrefs.getString("profile_name", null) ?: profilePrefs.getString("name", "") ?: ""
-                        val restoredThemeMode = profilePrefs.getString("theme_mode", "System") ?: "System"
-                        val dark = when (restoredThemeMode) {
-                            "Light" -> false
-                            "Dark" -> true
-                            else -> systemInDark
-                        }
-                        LifeTrackColors.darkMode.value = dark
-                        selectedAppearance = restoredThemeMode
-                        waterGoal = Goals.waterTarget(context)
-                        studyGoal = Goals.studyTarget(context)
-                        remindersEnabled = WaterRepository.loadSettings(context).remindersEnabled
-                        reminderInterval = WaterRepository.loadSettings(context).reminderIntervalMinutes
-                        scheduleWaterReminders(context, reminderInterval, remindersEnabled)
-                    }
+                    refreshAfterRestore()
+                    android.widget.Toast.makeText(context, "Restored ${logs.size} entries and supported settings.", android.widget.Toast.LENGTH_LONG).show()
                     pendingRestore = null
                     backupMessage = "Restored ${safeRestoredEntries.size} entries and supported settings."
                 }) { Text("Restore backup") }
