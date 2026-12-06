@@ -108,7 +108,7 @@ internal fun HomeScreen(
     val waterPct = if (effectiveWaterGoal > 0) (waterMl.toFloat() / effectiveWaterGoal).coerceIn(0f, 1f) else 0f
 
     val currentMonth = remember(clockRefresh) { SimpleDateFormat("yyyy-MM", Locale.US).format(Date()) }
-    val personalLogs = remember(logs) { MoneyLedger.personalEntries(logs) }
+    val personalLogs = remember(logs, MoneyCategory.sharedKeys()) { MoneyLedger.personalEntries(logs, MoneyCategory.sharedKeys()) }
     val monthLogs = remember(personalLogs, currentMonth) { personalLogs.filter { it.date.startsWith(currentMonth) } }
     val totalIncome  = remember(monthLogs) { monthLogs.filter { it.category == "Income" }.sumOf { MoneyAmounts.value(it.amount) } }
     val totalExpense = remember(monthLogs) { monthLogs.filter { it.category == "Expense" }.sumOf { MoneyAmounts.value(it.amount) } }

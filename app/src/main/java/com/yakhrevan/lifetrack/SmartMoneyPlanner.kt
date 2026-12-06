@@ -49,7 +49,7 @@ private const val MONEY_PLANNER_PREFS = "lifetrack_money_planner"
 
 @Composable
 internal fun MonthlyStatementCard(logs: List<LogEntry>, modifier: Modifier = Modifier) {
-    val personal = remember(logs) { MoneyLedger.personalEntries(logs) }
+    val personal = remember(logs, MoneyCategory.sharedKeys()) { MoneyLedger.personalEntries(logs, MoneyCategory.sharedKeys()) }
     val month = YearMonth.now()
     val range = AnalyticsEngine.DateRange(month.atDay(1), month.atEndOfMonth())
     val income = AnalyticsEngine.aggregate(personal, range, "Income").total
