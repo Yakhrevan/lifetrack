@@ -62,7 +62,8 @@ private val TextMuted      = Color(0xFF94A3B8)
 fun BackupSyncScreen(
     modifier: Modifier = Modifier,
     onNavigateBack: () -> Unit = {},
-    onImportBackupFile: () -> Unit = {}
+    onImportBackupFile: () -> Unit = {},
+    onRestoreComplete: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var currentView by remember { mutableStateOf("Dashboard") } 
@@ -185,6 +186,7 @@ fun BackupSyncScreen(
         "RestoreData" -> RestoreDataScreen(
             snapshot = lastSnapshot,
             onRestoreComplete = {
+                onRestoreComplete()
                 refreshAll()
                 currentView = "Dashboard"
             },
@@ -220,9 +222,14 @@ fun BackupSyncScreen(
         )
         "History" -> BackupHistoryScreen(
             onRestoreSnapshot = { snapshot ->
-                CloudSyncRepository.restoreFromSnapshot(context, snapshot)
-                refreshAll()
-                currentView = "Dashboard"
+                CloudSyncRepository.restoreFromSnapshot(context, snapshot).onSuccess {
+                    onRestoreComplete()
+                    refreshAll()
+                    currentView = "Dashboard"
+                    Toast.makeText(context, "Backup restored", Toast.LENGTH_SHORT).show()
+                }.onFailure { failure ->
+                    Toast.makeText(context, failure.message ?: "Restore failed", Toast.LENGTH_LONG).show()
+                }
             },
             onBack = { currentView = "ManageData" }
         )
@@ -1423,7 +1430,7 @@ fun RestoreDataScreen(
             onDismissRequest = { showConfirmDialog = false },
             containerColor = CardBackground,
             title = { Text("Confirm Restore?", color = TextWhite, fontWeight = FontWeight.Bold) },
-            text = { Text("Restoring will replace current local entries and settings with the selected snapshot data. Existing local records will be merged or replaced.", color = TextMuted) },
+            text = { Text("Restoring will replace current local entries and settings with the selected snapshot data. Current local data will be replaced, not merged. Export a backup first if needed.", color = TextMuted) },
             confirmButton = {
                 Button(
                     onClick = {

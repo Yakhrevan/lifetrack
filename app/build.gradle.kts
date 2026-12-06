@@ -15,8 +15,8 @@ android {
         applicationId = "com.yakhrevan.lifetrack"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.2.3-rc"
+        versionCode = 8
+        versionName = "1.2.4-rc"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true }

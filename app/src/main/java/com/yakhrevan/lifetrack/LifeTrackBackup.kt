@@ -95,7 +95,19 @@ internal object LifeTrackBackup {
         RestoreSafetyJournal.stage(context, rollback)
         try {
             repository.replaceEntriesDurably(EntryCodec.newestFirst(EntryCodec.uniqueById(backup.entries)))
-            restorePreferences(context, backup.preferences)
+            // A legacy/partial backup can contain an empty profile section. Do not
+            // erase an existing profile merely because that section contains no values.
+            val restoredPreferences = backup.preferences?.let { JSONObject(it.toString()) }
+            if (restoredPreferences?.optJSONObject("lifetrack_profile")?.length() == 0) {
+                restoredPreferences.remove("lifetrack_profile")
+            }
+            restorePreferences(context, restoredPreferences)
+            // Explicitly completing a restore is a valid way to finish initial setup.
+            // This marker is written inside the rollback-protected transaction.
+            val profile = context.applicationContext.getSharedPreferences("lifetrack_profile", Context.MODE_PRIVATE)
+            check(profile.edit().putBoolean("setup_complete", true).commit()) {
+                "Could not preserve setup completion after restore."
+            }
             ReminderReconciliationScheduler.requestNow(context)
             RestoreSafetyJournal.complete(context)
         } catch (failure: Exception) {
