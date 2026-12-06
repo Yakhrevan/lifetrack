@@ -6,6 +6,7 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.lazy.items
@@ -21,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -263,11 +265,13 @@ fun MoneyScreen(
         }
 
         // 4. Category Detail & Spending Insights Screen
-        selectedCategoryForDetail?.let { cat ->
+        selectedCategoryForDetail?.takeUnless { showQuickAdd || editingTransaction != null }?.let { cat ->
             CategoryDetailOverlay(
                 categoryName = cat,
-                logs = logs,
-                selectedMonth = selectedMonth,
+                logs = MoneyCategoryInsights.periodEntries(logs, selectedMonth,
+                    if (selectedMainTab == 0) overviewPeriodFilter else "This Month"),
+                periodLabel = MoneyCategoryInsights.periodLabel(selectedMonth,
+                    if (selectedMainTab == 0) overviewPeriodFilter else "This Month"),
                 onDismiss = { selectedCategoryForDetail = null },
                 onEditTransaction = {
                     editingTransaction = it
@@ -628,28 +632,9 @@ private fun MoneyOverviewTab(
         runCatching { java.time.YearMonth.parse(selectedMonth) }.getOrElse { java.time.YearMonth.now() }
     }
 
-    // Every component below uses this same period-filtered source of truth.
+    // All overview summaries and drill-downs share the same period selector.
     val activeLogs = remember(logs, selectedMonth, periodFilter, today) {
-        val periodRange: Pair<java.time.LocalDate, java.time.LocalDate>? = when (periodFilter) {
-            "This Week" -> {
-                val start = today.minusDays((today.dayOfWeek.value - 1).toLong())
-                start to today
-            }
-            "This Month" -> selectedYearMonth.atDay(1) to selectedYearMonth.atEndOfMonth()
-            "Last Month" -> {
-                val previous = selectedYearMonth.minusMonths(1)
-                previous.atDay(1) to previous.atEndOfMonth()
-            }
-            "Custom Range" -> null // No custom range is offered until its picker is wired.
-            else -> null // Overall: all eligible saved transactions, not just the selected month.
-        }
-        logs.filter { entry ->
-            (entry.category == "Income" || entry.category == "Expense") &&
-                (periodRange == null || runCatching {
-                    val date = java.time.LocalDate.parse(entry.date)
-                    !date.isBefore(periodRange.first) && !date.isAfter(periodRange.second)
-                }.getOrDefault(false))
-        }
+        MoneyCategoryInsights.periodEntries(logs, selectedMonth, periodFilter, today)
     }
 
     val totalIncome = remember(activeLogs) {
@@ -662,10 +647,7 @@ private fun MoneyOverviewTab(
 
     // Category breakdown and recent rows are derived from the same eligible transactions.
     val categoryBreakdown = remember(activeLogs) {
-        activeLogs.filter { it.category == "Expense" }
-            .groupBy { it.moneyCategory.ifBlank { "Other" } }
-            .mapValues { (_, entries) -> entries.sumOf { MoneyAmounts.parse(it.amount) ?: 0.0 } }
-            .filterValues { it > 0.0 }
+        MoneyCategoryInsights.expenseBreakdown(activeLogs)
     }
 
     val recentTransactions = remember(activeLogs) {
@@ -796,7 +778,8 @@ private fun MoneyOverviewTab(
         item {
             ExpenseBreakdownDonutCard(
                 categoryBreakdown = categoryBreakdown,
-                totalExpense = totalExpense,
+                activeLogs = activeLogs,
+                periodLabel = MoneyCategoryInsights.periodLabel(selectedMonth, periodFilter, today),
                 onSelectCategory = onSelectCategory
             )
         }
@@ -1075,113 +1058,97 @@ private fun IncomeVsExpensesChartCard(
 @Composable
 private fun ExpenseBreakdownDonutCard(
     categoryBreakdown: Map<String, Double>,
-    totalExpense: Double,
+    activeLogs: List<LogEntry>,
+    periodLabel: String,
     onSelectCategory: (String) -> Unit
 ) {
-    var showAllCategories by remember { mutableStateOf(false) }
+    var showAllCategories by remember(periodLabel) { mutableStateOf(false) }
+    val categories = remember(categoryBreakdown) { categoryBreakdown.toList().sortedByDescending { it.second } }
+    val total = categories.sumOf { it.second }
+    val summaries = remember(activeLogs, categories) {
+        categories.associate { (name, _) -> name to MoneyCategoryInsights.summary(MoneyCategoryInsights.categoryEntries(activeLogs, name)) }
+    }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = CardBg,
         shape = RoundedCornerShape(22.dp),
         border = BorderStroke(1.dp, CardBorder)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Expense Breakdown", color = TextWhite, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    if (showAllCategories) "Show less" else "See all >",
-                    color = CyanBrand,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clickable { showAllCategories = !showAllCategories }
-                )
-            }
-
-            if (categoryBreakdown.isEmpty() || totalExpense <= 0.0) {
-                Text(
-                    "No expense category data for this month yet. Add an expense to populate this chart.",
-                    color = TextMuted,
-                    fontSize = 11.sp
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                // Donut Chart
-                Box(
-                    modifier = Modifier.size(115.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Canvas(Modifier.fillMaxSize()) {
-                        val strokeW = 14.dp.toPx()
-                        var currentAngle = -90f
-                        val total = if (totalExpense > 0.0) totalExpense else 1.0
-
-                        categoryBreakdown.entries.take(7).forEach { (cat, amount) ->
-                            val sweep = ((amount / total) * 360f).toFloat()
-                            val color = MoneyCategory.colorFor(cat)
-                            drawArc(
-                                color = color,
-                                startAngle = currentAngle,
-                                sweepAngle = sweep.coerceAtLeast(4f),
-                                useCenter = false,
-                                style = Stroke(strokeW)
-                            )
-                            currentAngle += sweep
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Expense Breakdown", color = TextWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text("$periodLabel · Gross expenses before income", color = TextMuted, fontSize = 12.sp)
+            if (categories.isEmpty() || total <= 0.0) {
+                Text("No expenses in this period.", color = TextMuted, fontSize = 13.sp)
+            } else {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(180.dp), contentAlignment = Alignment.Center) {
+                        val currentSelect by rememberUpdatedState(onSelectCategory)
+                        Canvas(Modifier.fillMaxSize().pointerInput(categories) {
+                            detectTapGestures { tap ->
+                                val radius = minOf(size.width, size.height) / 2f
+                                val dx = tap.x - size.width / 2f
+                                val dy = tap.y - size.height / 2f
+                                val distance = kotlin.math.sqrt(dx * dx + dy * dy)
+                                if (distance >= radius - 32.dp.toPx() && distance <= radius) {
+                                    val angle = (Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())) + 450.0) % 360.0
+                                    MoneyCategoryInsights.categoryAtAngle(categories, angle)?.let { currentSelect(it) }
+                                }
+                            }
+                        }) {
+                            val stroke = 26.dp.toPx()
+                            val diameter = size.minDimension - stroke
+                            val offset = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
+                            var angle = -90f
+                            categories.forEach { (cat, amount) ->
+                                val sweep = (amount / total * 360.0).toFloat()
+                                drawArc(color = MoneyCategory.colorFor(cat), startAngle = angle, sweepAngle = sweep,
+                                    useCenter = false, topLeft = offset, size = Size(diameter, diameter), style = Stroke(stroke))
+                                angle += sweep
+                            }
                         }
-                    }
-
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            "₹ ${String.format(Locale.US, "%,.0f", totalExpense)}",
-                            color = TextWhite,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        Text("This month", color = TextMuted, fontSize = 8.sp)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(116.dp)) {
+                            Text("Total spent", color = TextMuted, fontSize = 11.sp)
+                            Text(moneyDisplay(total), color = TextWhite, fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center)
+                        }
                     }
                 }
-
-                // Category Legend List
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    val total = if (totalExpense > 0.0) totalExpense else 1.0
-                    (if (showAllCategories) categoryBreakdown.entries else categoryBreakdown.entries.take(6)).forEach { (cat, amount) ->
-                        val pct = ((amount / total) * 100).toInt()
-                        val color = MoneyCategory.colorFor(cat)
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelectCategory(cat) },
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Box(Modifier.size(8.dp).background(color, CircleShape))
-                                Text(cat, color = TextWhite, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                Text("Tap a slice or category for net spending and transactions.", color = TextMuted, fontSize = 11.sp)
+                (if (showAllCategories) categories else categories.take(6)).forEach { (cat, amount) ->
+                    val pct = amount / total * 100.0
+                    val tint = MoneyCategory.colorFor(cat)
+                    val summary = summaries.getValue(cat)
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(CardInner)
+                            .clickable { onSelectCategory(cat) }.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(MoneyCategory.iconFor(cat), null, tint = tint, modifier = Modifier.size(22.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(cat, color = TextWhite, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text(String.format(Locale.US, "%.1f%% of gross expenses", pct), color = TextMuted, fontSize = 11.sp)
                             }
-                            Text("$pct%", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text(moneyDisplay(amount), color = TextWhite, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Icon(Icons.Default.ChevronRight, "Open category", tint = TextMuted, modifier = Modifier.size(18.dp))
+                        }
+                        LinearProgressIndicator(progress = { (pct / 100).toFloat().coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape), color = tint, trackColor = CardBg)
+                        if (summary.income > 0.0) {
+                            Text("Income " + moneyDisplay(summary.income) + " · " + summary.netLabel + " " + moneyDisplay(kotlin.math.abs(summary.netExpense)),
+                                color = if (summary.netExpense > 0.0) CoralExpense else EmeraldIncome, fontSize = 11.sp)
                         }
                     }
+                }
+                if (categories.size > 6) TextButton(onClick = { showAllCategories = !showAllCategories }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (showAllCategories) "Show less" else "View all ${categories.size} categories", color = CyanBrand)
                 }
             }
         }
     }
 }
+
+private fun moneyDisplay(amount: Double): String = "₹" + String.format(Locale.US, "%,.2f", amount)
 
 // ==========================================
 // RECENT TRANSACTIONS COMPONENT
@@ -3669,122 +3636,100 @@ private fun AddEditCategoryOverlay(
 private fun CategoryDetailOverlay(
     categoryName: String,
     logs: List<LogEntry>,
-    selectedMonth: String,
+    periodLabel: String,
     onDismiss: () -> Unit,
     onEditTransaction: (LogEntry) -> Unit
 ) {
     val icon = MoneyCategory.iconFor(categoryName)
     val color = MoneyCategory.colorFor(categoryName)
-
-    val categoryEntries = remember(logs, categoryName, selectedMonth) {
-        logs.filter { it.moneyCategory.equals(categoryName, ignoreCase = true) }
+    val categoryEntries = remember(logs, categoryName) {
+        MoneyCategoryInsights.categoryEntries(logs, categoryName).sortedByDescending { it.date }
     }
-    val totalSpent = remember(categoryEntries) {
-        categoryEntries.sumOf { MoneyAmounts.value(it.amount) }
+    val summary = remember(categoryEntries) { MoneyCategoryInsights.summary(categoryEntries) }
+    var filter by remember(categoryName, periodLabel) { mutableStateOf("All") }
+    val visible = remember(categoryEntries, filter) {
+        if (filter == "All") categoryEntries else categoryEntries.filter { it.category == filter }
+    }
+    val netColor = when {
+        summary.netExpense > 0.0 -> CoralExpense
+        summary.netExpense < 0.0 -> EmeraldIncome
+        else -> TextWhite
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(DarkBg)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 10.dp)
-        ) {
-            // Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.ArrowBack, "Back", tint = Color.White)
-                }
-                Spacer(Modifier.width(6.dp))
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .background(color.copy(alpha = 0.2f), RoundedCornerShape(10.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(icon, null, tint = color, modifier = Modifier.size(20.dp))
-                }
-                Spacer(Modifier.width(8.dp))
-                Column {
-                    Text(categoryName, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text("Category Spending & Insights", color = TextMuted, fontSize = 10.sp)
-                }
+    Column(Modifier.fillMaxSize().background(DarkBg).padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onDismiss) { Icon(Icons.Default.ArrowBack, "Back", tint = Color.White) }
+            Box(Modifier.size(44.dp).background(color.copy(alpha = 0.2f), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = color, modifier = Modifier.size(24.dp))
             }
-
-            Spacer(Modifier.height(12.dp))
-
-            // Total Spent Card
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = CardBg,
-                shape = RoundedCornerShape(20.dp),
-                border = BorderStroke(1.dp, CardBorder)
-            ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Total Spent", color = TextMuted, fontSize = 11.sp)
-                    Text(
-                        "₹ ${String.format(Locale.US, "%,.0f", totalSpent)}",
-                        color = Color.White,
-                        fontSize = 28.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                    Text(
-                        "${categoryEntries.size} recorded transactions",
-                        color = CyanBrand,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(categoryName, color = TextWhite, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                Text(periodLabel + " · Category insights", color = TextMuted, fontSize = 12.sp)
             }
-
-            Spacer(Modifier.height(14.dp))
-
-            // Transactions Header
-            Text("Transactions in $categoryName", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
-
-            if (categoryEntries.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("No transactions recorded in this category yet.", color = TextMuted, fontSize = 12.sp)
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = 20.dp)
-                ) {
-                    items(categoryEntries) { entry ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(CardInner)
-                                .clickable { onEditTransaction(entry) }
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(entry.title.ifBlank { categoryName }, color = TextWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                Text("${entry.date} · ${entry.note}", color = TextMuted, fontSize = 9.sp)
+        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(top = 12.dp, bottom = 90.dp)) {
+            item {
+                Surface(color = CardBg, shape = RoundedCornerShape(20.dp), border = BorderStroke(1.dp, CardBorder),
+                    modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(summary.netLabel, color = TextMuted, fontSize = 13.sp)
+                        Text(moneyDisplay(kotlin.math.abs(summary.netExpense)), color = netColor, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("Expenses minus income · ${categoryEntries.size} transactions", color = TextMuted, fontSize = 11.sp)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.weight(1f).background(CardInner, RoundedCornerShape(12.dp)).padding(12.dp)) {
+                                Text("Expenses", color = TextMuted, fontSize = 12.sp)
+                                Text(moneyDisplay(summary.expense), color = CoralExpense, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                             }
-                            Text(
-                                "₹ ${entry.amount}",
-                                color = if (entry.category == "Income") EmeraldIncome else CoralExpense,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Column(Modifier.weight(1f).background(CardInner, RoundedCornerShape(12.dp)).padding(12.dp)) {
+                                Text("Income", color = TextMuted, fontSize = 12.sp)
+                                Text(moneyDisplay(summary.income), color = EmeraldIncome, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        val gross = summary.income + summary.expense
+                        if (gross > 0.0) Row(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape)) {
+                            if (summary.expense > 0.0) Box(Modifier.weight((summary.expense / gross).toFloat()).fillMaxHeight().background(CoralExpense))
+                            if (summary.income > 0.0) Box(Modifier.weight((summary.income / gross).toFloat()).fillMaxHeight().background(EmeraldIncome))
+                        }
+                        if (summary.invalidCount > 0) Text("${summary.invalidCount} invalid amount(s) excluded from totals.", color = GoldAccent, fontSize = 12.sp)
+                    }
+                }
+            }
+            item {
+                Text("Transactions · ${visible.size}", color = TextWhite, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("All", "Expense", "Income").forEach { type ->
+                        val selected = filter == type
+                        Surface(color = if (selected) VioletTab else CardInner, shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f).clickable { filter = type }) {
+                            Text(type, color = if (selected) Color.White else TextMuted, fontSize = 13.sp,
+                                textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 12.dp))
                         }
                     }
+                }
+            }
+            if (visible.isEmpty()) item {
+                Text("No matching transactions in this period.", color = TextMuted, fontSize = 13.sp,
+                    modifier = Modifier.padding(vertical = 12.dp))
+            }
+            items(visible) { entry ->
+                val isIncome = entry.category == "Income"
+                val amount = MoneyAmounts.parse(entry.amount)
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(CardInner)
+                    .clickable { onEditTransaction(entry) }.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(if (isIncome) Icons.Default.ArrowDownward else Icons.Default.ArrowUpward, null,
+                        tint = if (isIncome) EmeraldIncome else CoralExpense, modifier = Modifier.size(22.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(entry.title.ifBlank { categoryName }, color = TextWhite, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("${entry.category} · ${entry.date}", color = TextMuted, fontSize = 11.sp)
+                        if (entry.note.isNotBlank()) Text(entry.note, color = TextMuted, fontSize = 11.sp)
+                    }
+                    Text(if (amount == null) "Invalid amount" else (if (isIncome) "+" else "−") + moneyDisplay(amount),
+                        color = if (amount == null) GoldAccent else if (isIncome) EmeraldIncome else CoralExpense,
+                        fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
