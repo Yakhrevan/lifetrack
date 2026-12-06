@@ -18,7 +18,8 @@ internal object LifeTrackBackup {
     private const val FORMAT = "lifetrack_backup"
     private const val VERSION = 2
     private const val MAX_BACKUP_CHARS = 10 * 1024 * 1024
-    private val preferenceFiles = listOf(
+    // Explicit portable stores only: never include the backup vault, SAF grants, cloud credentials or scheduler internals.
+    internal val preferenceFiles = listOf(
         "lifetrack_profile",
         "lifetrack_routines",
         "lifetrack_habits_routines_v2",
@@ -41,7 +42,8 @@ internal object LifeTrackBackup {
         "lifetrack_study_timer",
         "lifetrack_focus_prefs",
         "lifetrack_health_connect",
-        "lifetrack_calendar_reminders"
+        "lifetrack_habit_routines",
+        "lifetrack_launcher"
     )
 
     fun encode(context: Context, entries: List<LogEntry>): String {
@@ -150,6 +152,7 @@ internal object LifeTrackBackup {
             val prefs = context.applicationContext.getSharedPreferences(fileName, Context.MODE_PRIVATE)
             val editor = prefs.edit().clear()
             values.keys().forEach keyLoop@ { key ->
+                if (fileName == "lifetrack_water_v2" && key == "water_entries_list") return@keyLoop
                 val encoded = values.optJSONObject(key) ?: return@keyLoop
                 when (encoded.optString("type")) {
                     "String" -> editor.putString(key, encoded.optString("value"))

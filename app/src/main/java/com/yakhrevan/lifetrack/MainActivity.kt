@@ -177,10 +177,11 @@ class MainActivity:ComponentActivity(){
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable fun LifeTrack(notificationTarget: NotificationTarget? = null, onNotificationTargetConsumed: () -> Unit = {}){
     val context=androidx.compose.ui.platform.LocalContext.current
-    val repository = remember { LifeTrackRepository(context) }
+    val trackerModel: TrackerEntriesViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    val repository = trackerModel.repository
     val profilePrefs = remember { context.getSharedPreferences("lifetrack_profile",Context.MODE_PRIVATE) }
     // Real-data-first onboarding: never create synthetic tracker entries automatically.
-    var logs by remember { mutableStateOf(repository.loadEntries()) }
+    var logs by trackerModel.entries
     var appRefreshToken by remember { mutableIntStateOf(0) }
     var availableUpdate by remember { mutableStateOf<LifeTrackUpdate?>(null) }
     var updateCheckFinished by remember { mutableStateOf(false) }
@@ -569,8 +570,8 @@ class MainActivity:ComponentActivity(){
         fmt.format(start.time) to fmt.format(end.time)
     }
     val previousInsightLogs = if (insightPeriod == "All time") emptyList() else logs.filter { it.date >= previousBounds.first && it.date <= previousBounds.second }
-    fun commitEntry(entry: LogEntry) { logs = repository.upsert(entry) }
-    fun removeEntry(entry: LogEntry) { logs = repository.delete(entry.id) }
+    fun commitEntry(entry: LogEntry) { trackerModel.upsert(entry) }
+    fun removeEntry(entry: LogEntry) { trackerModel.delete(entry.id) }
     fun openEdit(entry: LogEntry) {
         if (entry.moneyKind.isNotBlank()) {
             android.widget.Toast.makeText(context, "Edit classified records in Money → People & settlements", android.widget.Toast.LENGTH_LONG).show()

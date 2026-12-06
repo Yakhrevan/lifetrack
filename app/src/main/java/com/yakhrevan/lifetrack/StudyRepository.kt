@@ -217,6 +217,7 @@ object StudyRepository {
         return list.sortedBy { it.order }
     }
 
+    @Synchronized
     fun saveSubjects(context: Context, subjects: List<Subject>) {
         val arr = JSONArray()
         subjects.forEachIndexed { idx, s ->
@@ -239,6 +240,7 @@ object StudyRepository {
             .apply()
     }
 
+    @Synchronized
     fun deleteSubject(context: Context, subjectId: String) {
         val subjects = loadSubjects(context).filterNot { it.id == subjectId }
         saveSubjects(context, subjects)
@@ -280,6 +282,7 @@ object StudyRepository {
         return list.sortedBy { it.order }
     }
 
+    @Synchronized
     fun saveTopics(context: Context, topics: List<Topic>) {
         val arr = JSONArray()
         topics.forEachIndexed { idx, t ->
@@ -305,6 +308,7 @@ object StudyRepository {
             .apply()
     }
 
+    @Synchronized
     fun deleteTopic(context: Context, topicId: String) {
         val topics = loadTopics(context).filterNot { it.id == topicId }
         saveTopics(context, topics)
@@ -343,12 +347,14 @@ object StudyRepository {
         return list.sortedByDescending { it.startTimeMs }
     }
 
+    @Synchronized
     fun saveSession(context: Context, session: StudySessionRecord) {
         val existing = loadSessions(context).filterNot { it.id == session.id }
         val updated = listOf(session) + existing
         saveSessionsList(context, updated)
     }
 
+    @Synchronized
     fun deleteSession(context: Context, sessionId: String) {
         val updated = loadSessions(context).filterNot { it.id == sessionId }
         saveSessionsList(context, updated)
@@ -414,6 +420,7 @@ object StudyRepository {
         return list
     }
 
+    @Synchronized
     fun saveFlashcards(context: Context, flashcards: List<Flashcard>) {
         val arr = JSONArray()
         flashcards.forEach { f ->
@@ -438,6 +445,7 @@ object StudyRepository {
             .apply()
     }
 
+    @Synchronized
     fun deleteFlashcard(context: Context, flashcardId: String) {
         val updated = loadFlashcards(context).filterNot { it.id == flashcardId }
         saveFlashcards(context, updated)
@@ -475,6 +483,7 @@ object StudyRepository {
         return list
     }
 
+    @Synchronized
     fun saveQuizzes(context: Context, questions: List<QuizQuestion>) {
         val arr = JSONArray()
         questions.forEach { q ->
@@ -496,6 +505,7 @@ object StudyRepository {
             .apply()
     }
 
+    @Synchronized
     fun deleteQuiz(context: Context, questionId: String) {
         val updated = loadQuizzes(context).filterNot { it.id == questionId }
         saveQuizzes(context, updated)
@@ -525,6 +535,7 @@ object StudyRepository {
         return list.sortedByDescending { it.timestamp }
     }
 
+    @Synchronized
     fun saveQuizAttempt(context: Context, attempt: QuizAttempt) {
         val list = listOf(attempt) + loadQuizAttempts(context)
         val arr = JSONArray()
@@ -578,6 +589,7 @@ object StudyRepository {
         return list
     }
 
+    @Synchronized
     fun saveResources(context: Context, resources: List<StudyResource>) {
         val arr = JSONArray()
         resources.forEach { r ->
@@ -600,6 +612,7 @@ object StudyRepository {
             .apply()
     }
 
+    @Synchronized
     fun deleteResource(context: Context, resourceId: String) {
         val updated = loadResources(context).filterNot { it.id == resourceId }
         saveResources(context, updated)
@@ -626,6 +639,7 @@ object StudyRepository {
         }.getOrDefault(StudySettings())
     }
 
+    @Synchronized
     fun saveSettings(context: Context, settings: StudySettings) {
         val obj = JSONObject().apply {
             put("studyReminderEnabled", settings.studyReminderEnabled)
@@ -869,6 +883,7 @@ object StudyRepository {
         return root.toString(2)
     }
 
+    @Synchronized
     fun importDataJson(context: Context, jsonStr: String): Boolean {
         return runCatching {
             val root = JSONObject(jsonStr)
@@ -885,6 +900,7 @@ object StudyRepository {
         }.getOrDefault(false)
     }
 
+    @Synchronized
     fun clearAllData(context: Context) {
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
     }

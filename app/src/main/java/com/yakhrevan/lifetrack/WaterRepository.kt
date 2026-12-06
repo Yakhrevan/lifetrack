@@ -139,7 +139,6 @@ data class WaterAnalyticsData(
 
 object WaterRepository {
     private const val PREFS = "lifetrack_water_v2"
-    private const val KEY_ENTRIES = "water_entries_list"
     private const val KEY_SETTINGS = "water_settings_json"
 
     private val timeFormatter = DateTimeFormatter.ofPattern("hh:mm a", Locale.US)
@@ -148,11 +147,7 @@ object WaterRepository {
     // Entries CRUD with Canonical Synchronization
     // ------------------------------------------
 
-    /**
-     * Loads water entries, seamlessly integrating records from LifeTrackRepository
-     * so that entries logged from anywhere (Home, Voice Assistant, Quick Add)
-     * are never missed or duplicated.
-     */
+    /** Hydration is projected exclusively from the canonical repository. */
     fun loadEntries(context: Context, canonicalLogs: List<LogEntry>? = null): List<WaterEntry> =
         LifeTrackRepository(context).loadEntries().filter { it.category.equals("Water", true) }.mapNotNull { row ->
             val amount = row.amount.toIntOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
@@ -574,7 +569,7 @@ object WaterRepository {
                 val thisWeekMl = points.sumOf { (it.second * 1000).toInt() }
                 val prevMonday = monday.minusDays(7)
                 val prevWeekMl = (0..6).sumOf { getDayTotal(entries, logs, prevMonday.plusDays(it.toLong()).toString()) }
-                val pct = if (prevWeekMl > 0) (((thisWeekMl - prevWeekMl).toFloat() / prevWeekMl.toFloat()) * 100).toInt() else 12
+                val pct = if (prevWeekMl > 0) (((thisWeekMl - prevWeekMl).toFloat() / prevWeekMl.toFloat()) * 100).toInt() else 0
                 val goalMet = (0..6).count { getDayTotal(entries, logs, monday.plusDays(it.toLong()).toString()) >= (targetMl * 0.9f) }
 
                 return PeriodAnalytics(

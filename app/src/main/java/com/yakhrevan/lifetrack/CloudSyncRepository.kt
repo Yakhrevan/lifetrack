@@ -366,8 +366,23 @@ object CloudSyncRepository {
                 if (file.parentFile == directory && file.name == "lifetrack_backup_${old.id}.json") file.delete()
             }
         }
+        // Recover space from already-orphaned old snapshots only when ten indexed
+        // local backups exist. Never delete arbitrary exports or newer failed backups.
+        val retained = trimmed.map { File(it.filePath).canonicalFile }
+        if (retained.size == 10 && retained.all { it.parentFile == directory && it.isFile }) {
+            val cutoff = retained.minOf { it.lastModified() }
+            val ownedName = Regex("lifetrack_backup_[0-9a-fA-F-]{36}\\.json")
+            directory.listFiles()?.filter { it.isFile && ownedName.matches(it.name) && it.lastModified() < cutoff }
+                ?.forEach { candidate ->
+                    runCatching {
+                        val canonical = candidate.canonicalFile
+                        if (canonical.parentFile == directory && canonical !in retained) canonical.delete()
+                    }
+                }
+        }
     }
 
+    @Synchronized
     fun restoreFromSnapshot(context: Context, snapshot: BackupSnapshot): Result<Unit> {
         return runCatching {
             val file = File(snapshot.filePath)

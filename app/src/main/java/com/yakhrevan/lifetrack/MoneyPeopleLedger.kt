@@ -182,7 +182,7 @@ internal fun MoneySettlementEditor(logs: List<LogEntry>, existing: LogEntry?, in
                 moneyLinkId = if (kind == MoneyLedger.REFUND) link else "",
                 moneyDueDate = if (kind in listOf(MoneyLedger.PAID, MoneyLedger.SPLIT, MoneyLedger.LENT, MoneyLedger.BORROWED)) due else "")
             val problem = MoneyLedger.changeError(logs, candidate)
-            if (problem != null) error = problem else onSave(candidate)
+            if (problem != null) error = problem else try { onSave(candidate) } catch (failure: Exception) { error = failure.message ?: "Save failed" }
         }) { Text("Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
     if (confirmDelete && existing != null) AlertDialog(onDismissRequest = { confirmDelete = false },
@@ -190,7 +190,9 @@ internal fun MoneySettlementEditor(logs: List<LogEntry>, existing: LogEntry?, in
         confirmButton = { TextButton(onClick = {
             val problem = MoneyLedger.deleteError(logs, existing)
             confirmDelete = false
-            if (problem == null) onDelete(existing) else error = problem
+            if (problem == null) {
+                try { onDelete(existing) } catch (failure: Exception) { error = failure.message ?: "Delete failed" }
+            } else error = problem
         }) { Text("Delete") } },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } })
 }

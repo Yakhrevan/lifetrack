@@ -722,6 +722,7 @@ object ScreenTimeRepository {
         }
     }
 
+    @Synchronized
     fun saveFocusSession(context: Context, session: FocusSession) {
         val current = loadFocusSessions(context).toMutableList()
         current.add(0, session)

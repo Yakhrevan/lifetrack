@@ -300,7 +300,7 @@ fun MoneyScreen(
             )
         }
 
-        if (showPeopleLedger) MoneyPeopleLedger(logs, { showPeopleLedger = false }, { handleSave(it) }, { handleDelete(it) })
+        if (showPeopleLedger) MoneyPeopleLedger(logs, { showPeopleLedger = false }, onSaveTransaction, onDeleteTransaction)
 
         // 5. Transaction History Screen (Filters, Search, Sorting)
         if (showTransactionHistory && !showQuickAdd && editingTransaction == null) {
