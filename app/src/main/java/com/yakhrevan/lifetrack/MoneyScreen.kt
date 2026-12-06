@@ -1895,7 +1895,7 @@ private fun QuickAddTransactionOverlay(
 
             Spacer(Modifier.height(6.dp))
 
-            val allCategories = remember(type, MoneyCategory.customExpenses.size, MoneyCategory.customIncomes.size) {
+            val allCategories = remember(type, MoneyCategory.customExpenses.size, MoneyCategory.customIncomes.size, MoneyCategory.sharedKeys()) {
                 MoneyCategory.optionsFor(type).distinct()
             }
             val currentCategories = if (categoriesExpanded) allCategories else allCategories.take(8)
@@ -2207,9 +2207,10 @@ private fun CategoryManagementOverlay(
         else builtInCategories.filter { it.contains(searchQuery, ignoreCase = true) }
     }
 
-    val customCategories = if (selectedFilter == "Income") MoneyCategory.customIncomes
-    else if (selectedFilter == "Expense") MoneyCategory.customExpenses
-    else (MoneyCategory.customExpenses + MoneyCategory.customIncomes).distinct()
+    val customCategories = ((if (selectedFilter == "Income") MoneyCategory.customIncomes.toList()
+    else if (selectedFilter == "Expense") MoneyCategory.customExpenses.toList()
+    else MoneyCategory.customExpenses + MoneyCategory.customIncomes) + MoneyCategory.sharedCategoryNames).distinctBy { SmartCategoryEngine.key(it) }
+        .filter { it.contains(searchQuery, ignoreCase = true) }
 
     Box(
         modifier = Modifier
@@ -2355,13 +2356,17 @@ private fun CategoryManagementOverlay(
                         ) {
                             Icon(icon, null, tint = color, modifier = Modifier.size(16.dp))
                         }
-                        Text(cat, color = TextWhite, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1)
+                        Column(Modifier.weight(1f)) {
+                            Text(cat, color = TextWhite, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            if (MoneyCategory.isShared(cat)) Text("Shared", color = GoldAccent, fontSize = 9.sp)
+                        }
                         IconButton(onClick = { onEditCategory(cat) }, modifier = Modifier.size(24.dp)) {
                             Icon(Icons.Default.Edit, "Edit", tint = TextMuted, modifier = Modifier.size(14.dp))
                         }
                         IconButton(
                             onClick = {
-                                MoneyCategory.deleteCustom(context, selectedFilter, cat)
+                                if (MoneyCategory.isShared(cat)) Toast.makeText(context, "Disable shared tracking before deleting the category.", Toast.LENGTH_LONG).show()
+                                else MoneyCategory.deleteCustom(context, if (selectedFilter == "Both" && cat in MoneyCategory.customIncomes && cat !in MoneyCategory.customExpenses) "Income" else selectedFilter, cat)
                             },
                             modifier = Modifier.size(24.dp)
                         ) {
@@ -2400,13 +2405,19 @@ private fun AddEditCategoryOverlay(
     onSaved: () -> Unit
 ) {
     val context = LocalContext.current
-    var type by remember { mutableStateOf("Expense") }
-    var nameInput by remember { mutableStateOf(editingName ?: "") }
-    var selectedIconKey by remember { mutableStateOf("restaurant") }
-    var selectedColor by remember { mutableStateOf(MoneyCategory.colorPalette[0]) }
-    var includeInBudget by remember { mutableStateOf(true) }
-    var budgetInput by remember { mutableStateOf("") }
+    var type by remember(editingName) { mutableStateOf(if (editingName != null && editingName in MoneyCategory.customIncomes && editingName !in MoneyCategory.customExpenses) "Income" else "Expense") }
+    var nameInput by remember(editingName) { mutableStateOf(editingName ?: "") }
+    var shared by remember(editingName) { mutableStateOf(editingName?.let { MoneyCategory.isShared(it) } ?: false) }
+    var selectedIconKey by remember(editingName) { mutableStateOf(editingName?.let { MoneyCategory.iconKeyFor(it) } ?: "restaurant") }
+    var selectedColor by remember(editingName) { mutableStateOf(editingName?.let { MoneyCategory.colorFor(it) } ?: MoneyCategory.colorPalette[0]) }
+    var includeInBudget by remember(editingName) { mutableStateOf(editingName == null || editingName?.let { MoneyCategory.categoryBudgets[it] } != null) }
+    var budgetInput by remember(editingName) { mutableStateOf(editingName?.let { MoneyCategory.categoryBudgets[it]?.toString() }.orEmpty()) }
     var errorText by remember { mutableStateOf<String?>(null) }
+    fun saveCategory() {
+        val err = MoneyCategory.saveCategorySettings(context, editingName, type, nameInput, selectedIconKey,
+            selectedColor.value.toLong(), if (includeInBudget && !shared) budgetInput.toDoubleOrNull() else null, shared)
+        if (err != null) errorText = err else onSaved()
+    }
 
     Box(
         modifier = Modifier
@@ -2416,6 +2427,7 @@ private fun AddEditCategoryOverlay(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -2436,28 +2448,22 @@ private fun AddEditCategoryOverlay(
                 )
                 IconButton(
                     onClick = {
-                        val trimmed = nameInput.trim()
-                        if (trimmed.isNotBlank()) {
-                            val limit = budgetInput.toDoubleOrNull()
-                            val err = MoneyCategory.addCustom(
-                                context = context,
-                                transactionType = type,
-                                name = trimmed,
-                                iconKey = selectedIconKey,
-                                colorValue = selectedColor.value.toLong(),
-                                budgetLimit = limit
-                            )
-                            if (err != null) errorText = err
-                            else onSaved()
-                        }
+                        saveCategory()
                     }
                 ) {
                     Icon(Icons.Default.Check, "Save", tint = EmeraldIncome)
                 }
             }
 
+            Text("Category tracking type", color = TextWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = !shared, onClick = { shared = false }, label = { Text("Normal") })
+                FilterChip(selected = shared, onClick = { shared = true; if (editingName == null) selectedIconKey = "person" }, label = { Text("Person / Shared expenses") })
+            }
+            if (shared) Text("Same category appears in Expense and Income. Existing ordinary entries in this category are included; expenses increase pending returns, income reduces them. Advanced settlement entries stay separate.", color = TextMuted, fontSize = 11.sp)
+            else if (editingName?.let { MoneyCategory.isShared(it) } == true) Text("Disabling shared tracking treats past ordinary entries as normal expenses and income again.", color = GoldAccent, fontSize = 11.sp)
             // Type Switcher: Expense | Income
-            Row(
+            if (!shared && editingName == null) Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(CardInner, RoundedCornerShape(14.dp))
@@ -2514,6 +2520,7 @@ private fun AddEditCategoryOverlay(
             Text("Category Name", color = TextWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             OutlinedTextField(
                 value = nameInput,
+                readOnly = editingName != null,
                 onValueChange = {
                     nameInput = it
                     errorText = null
@@ -2554,7 +2561,7 @@ private fun AddEditCategoryOverlay(
             }
 
             // Include in Budget toggle
-            Row(
+            if (!shared) Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -2571,7 +2578,7 @@ private fun AddEditCategoryOverlay(
             }
 
             // Monthly Budget Input
-            if (includeInBudget) {
+            if (includeInBudget && !shared) {
                 OutlinedTextField(
                     value = budgetInput,
                     onValueChange = { budgetInput = it.filter { c -> c.isDigit() } },
@@ -2589,25 +2596,12 @@ private fun AddEditCategoryOverlay(
                 )
             }
 
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.height(8.dp))
 
             // Save Category Button
             Button(
                 onClick = {
-                    val trimmed = nameInput.trim()
-                    if (trimmed.isNotBlank()) {
-                        val limit = budgetInput.toDoubleOrNull()
-                        val err = MoneyCategory.addCustom(
-                            context = context,
-                            transactionType = type,
-                            name = trimmed,
-                            iconKey = selectedIconKey,
-                            colorValue = selectedColor.value.toLong(),
-                            budgetLimit = if (includeInBudget) limit else null
-                        )
-                        if (err != null) errorText = err
-                        else onSaved()
-                    }
+                    saveCategory()
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = VioletTab),
                 shape = RoundedCornerShape(16.dp),
