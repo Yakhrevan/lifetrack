@@ -904,7 +904,7 @@ private fun TotalBalanceCard(
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = if (balance >= 0) "Available" else "Overspent",
+                            text = if (balance >= 0) "Net inflow" else "Net outflow",
                             color = if (balance >= 0) EmeraldIncome else CoralExpense,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -990,17 +990,17 @@ private fun IncomeVsExpensesChartCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Income vs Expenses", color = TextWhite, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text("Cash In vs Cash Out", color = TextWhite, fontSize = 15.sp, fontWeight = FontWeight.Bold)
 
                 // Legend
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Box(Modifier.size(8.dp).background(EmeraldIncome, CircleShape))
-                        Text("Income", color = TextMuted, fontSize = 10.sp)
+                        Text("Cash in", color = TextMuted, fontSize = 10.sp)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Box(Modifier.size(8.dp).background(CoralExpense, CircleShape))
-                        Text("Expenses", color = TextMuted, fontSize = 10.sp)
+                        Text("Cash out", color = TextMuted, fontSize = 10.sp)
                     }
                 }
             }
@@ -1179,8 +1179,8 @@ private fun ExpenseBreakdownDonutCard(
                         }
                         LinearProgressIndicator(progress = { (pct / 100).toFloat().coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape), color = tint, trackColor = CardBg)
-                        if (summary.income > 0.0) {
-                            Text("Income " + moneyDisplay(summary.income) + " · " + summary.netLabel + " " + moneyDisplay(kotlin.math.abs(summary.netExpense)),
+                        if (chartLabel == "Cash paid out" && summary.income > 0.0) {
+                            Text("Cash in " + moneyDisplay(summary.income) + " · " + summary.netLabel + " " + moneyDisplay(kotlin.math.abs(summary.netExpense)),
                                 color = if (summary.netExpense > 0.0) CoralExpense else EmeraldIncome, fontSize = 11.sp)
                         }
                     }
@@ -1232,7 +1232,8 @@ private fun RecentTransactionsSection(
             }
 
             transactions.forEach { entry ->
-                val isExpense = entry.category == "Expense"
+                val isTransfer = entry.moneyKind == MoneyLedger.TRANSFER
+                    val isExpense = entry.category == "Expense"
                 val catName = entry.moneyCategory.ifBlank { if (isExpense) "Food" else "Salary" }
                 val icon = MoneyCategory.iconFor(catName)
                 val color = MoneyCategory.colorFor(catName)
@@ -1260,14 +1261,14 @@ private fun RecentTransactionsSection(
                     // Title & Note/Payment
                     Column(Modifier.weight(1f)) {
                         Text(entry.title.ifBlank { catName }, color = TextWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        val subtitle = if (entry.note.isNotBlank()) "${entry.date} · ${entry.note}" else entry.date
+                        val subtitle = MoneyLedger.label(entry) + " · " + if (entry.note.isNotBlank()) "${entry.date} · ${entry.note}" else entry.date
                         Text(subtitle, color = TextMuted, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
 
                     // Amount with +/-
                     Text(
-                        "${if (isExpense) "-₹" else "+₹"}${entry.amount}",
-                        color = if (isExpense) CoralExpense else EmeraldIncome,
+                        "${if (isTransfer) "↔ ₹" else if (isExpense) "-₹" else "+₹"}${entry.amount}",
+                        color = if (isTransfer) TextMuted else if (isExpense) CoralExpense else EmeraldIncome,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -1425,7 +1426,7 @@ private fun MoneyFlowAnalyticsCard(
     analyticsType: String,
     onSelectCategory: (String) -> Unit
 ) {
-    val title = if (analyticsType == "Income") "Income Trend & Categories" else "Savings / Net Cash Flow"
+    val title = if (analyticsType == "Income") "Income Trend & Categories" else "Personal Net Savings"
     val days = remember(selectedMonth) {
         val parsed = runCatching { SimpleDateFormat("yyyy-MM", Locale.US).parse(selectedMonth) }.getOrNull() ?: Date()
         val cal = Calendar.getInstance().apply { time = parsed }
@@ -3725,8 +3726,8 @@ private fun CategoryDetailOverlay(
                 Surface(color = CardBg, shape = RoundedCornerShape(20.dp), border = BorderStroke(1.dp, CardBorder),
                     modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(summary.netLabel, color = TextMuted, fontSize = 13.sp)
-                        Text(moneyDisplay(kotlin.math.abs(summary.netExpense)), color = netColor, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
+                        Text(if (categoryEntries.any { it.moneyKind.isNotBlank() }) "Net cash outflow" else summary.netLabel, color = TextMuted, fontSize = 13.sp)
+                        Text(moneyDisplay(if (categoryEntries.any { it.moneyKind.isNotBlank() }) summary.netExpense else kotlin.math.abs(summary.netExpense)), color = netColor, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
                         Text("Cash out minus cash in · ${categoryEntries.size} transactions", color = TextMuted, fontSize = 11.sp)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Column(Modifier.weight(1f).background(CardInner, RoundedCornerShape(12.dp)).padding(12.dp)) {
@@ -3924,6 +3925,7 @@ private fun TransactionHistoryOverlay(
                 contentPadding = PaddingValues(bottom = 20.dp)
             ) {
                 items(filteredList) { entry ->
+                    val isTransfer = entry.moneyKind == MoneyLedger.TRANSFER
                     val isExpense = entry.category == "Expense"
                     val catName = entry.moneyCategory.ifBlank { if (isExpense) "Food" else "Salary" }
                     val icon = MoneyCategory.iconFor(catName)
@@ -3950,12 +3952,12 @@ private fun TransactionHistoryOverlay(
 
                         Column(Modifier.weight(1f)) {
                             Text(entry.title.ifBlank { catName }, color = TextWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            Text("${entry.date} · ${entry.note}", color = TextMuted, fontSize = 9.sp)
+                            Text("${MoneyLedger.label(entry)} · ${entry.date} · ${entry.note}", color = TextMuted, fontSize = 9.sp)
                         }
 
                         Text(
-                            "${if (isExpense) "-₹" else "+₹"}${entry.amount}",
-                            color = if (isExpense) CoralExpense else EmeraldIncome,
+                            "${if (isTransfer) "↔ ₹" else if (isExpense) "-₹" else "+₹"}${entry.amount}",
+                            color = if (isTransfer) TextMuted else if (isExpense) CoralExpense else EmeraldIncome,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold
                         )

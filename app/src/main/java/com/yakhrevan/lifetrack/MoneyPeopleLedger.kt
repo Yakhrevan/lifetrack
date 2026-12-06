@@ -58,7 +58,7 @@ internal fun MoneyPeopleLedger(logs: List<LogEntry>, onClose: () -> Unit, onSave
                 OutlinedButton(onClick = { showLegacy = !showLegacy }, modifier = Modifier.fillMaxWidth()) {
                     Text(if (showLegacy) "Hide existing transactions" else "Classify existing transactions")
                 }
-                Text("Repayments are allocated oldest-first for the selected person. Existing records are never reclassified automatically.", color = ledgerMuted, fontSize = 12.sp)
+                Text("Repayments are allocated oldest-first for the selected person. Classify advances before their returns. Existing records are never reclassified automatically.", color = ledgerMuted, fontSize = 12.sp)
                 if (state.issues.isNotEmpty()) Text("${state.issues.size} settlement issue(s). Review linked records before relying on totals.", color = ledgerAmber, fontSize = 12.sp)
             }
             items(state.claims.groupBy { MoneyLedger.personKey(it.person) }.values.toList()) { group ->
@@ -131,7 +131,12 @@ internal fun MoneySettlementEditor(logs: List<LogEntry>, existing: LogEntry?, in
         text = {
             Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 options.forEach { option -> FilterChip(selected = kind == option, onClick = { kind = option; error = null }, label = { Text(option) }) }
-                if (MoneyLedger.personRequired(kind)) OutlinedTextField(person, { person = it }, label = { Text("Person (same name for repayments)") }, singleLine = true)
+                if (MoneyLedger.personRequired(kind)) {
+                    OutlinedTextField(person, { person = it }, label = { Text("Person (same name for repayments)") }, singleLine = true)
+                    logs.map { it.moneyPerson.trim() }.filter { it.isNotBlank() }.distinctBy { MoneyLedger.personKey(it) }.forEach { name ->
+                        FilterChip(selected = MoneyLedger.personKey(person) == MoneyLedger.personKey(name), onClick = { person = name }, label = { Text(name) })
+                    }
+                }
                 OutlinedTextField(amount, { amount = it }, label = { Text("Total amount ₹") }, singleLine = true)
                 if (kind == MoneyLedger.SPLIT) {
                     OutlinedTextField(share, { share = it }, label = { Text("Your share ₹") }, singleLine = true)
@@ -143,7 +148,7 @@ internal fun MoneySettlementEditor(logs: List<LogEntry>, existing: LogEntry?, in
                     OutlinedTextField(due, { due = it }, label = { Text("Due date (optional)") }, singleLine = true)
                 OutlinedTextField(category, { category = it }, label = { Text("Reporting category") }, singleLine = true)
                 if (kind == MoneyLedger.REFUND) {
-                    Text("Select original personal expense")
+                    Text("Select original personal expense. This reduces its original spending period; cash is credited on the refund date.")
                     logs.filter { it.category == "Expense" && it.moneyKind.isBlank() && it.id != existing?.id }.forEach { purchase ->
                         FilterChip(selected = link == purchase.id, onClick = { link = purchase.id }, label = { Text(purchase.date + " · " + purchase.title + " · ₹" + purchase.amount) })
                     }

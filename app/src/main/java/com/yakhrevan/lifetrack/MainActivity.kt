@@ -526,7 +526,7 @@ class MainActivity:ComponentActivity(){
     val weekLogs = logs.filter { it.date >= weekStart && it.date <= today }
     val water=daily.filter { it.category=="Water" }.sumOf { it.amount.toIntOrNull()?:0 }
     val study=daily.filter { it.category=="Study" }.sumOf { it.amount.toIntOrNull()?:0 }
-    val spent=daily.filter { it.category=="Expense" }.sumOf { MoneyAmounts.value(it.amount) }
+    val spent=MoneyLedger.personalEntries(logs).filter { it.date==today && it.category=="Expense" }.sumOf { MoneyAmounts.value(it.amount) }
     val currentMonth = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
     val insightBounds = remember(insightPeriod, today, insightFrom, insightTo) {
         val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
@@ -1555,6 +1555,9 @@ class MainActivity:ComponentActivity(){
                                 )
                             } else it
                         }
+                        val candidate = updated.first { it.id == entry.id }
+                        val moneyError = MoneyLedger.changeError(logs, candidate)
+                        if (moneyError != null) { validationError = moneyError; return@Button }
                         logs = updated
                         persistEntries(updated)
                         editingEntry = null
@@ -1574,6 +1577,8 @@ class MainActivity:ComponentActivity(){
             text = { Text("${entry.title} will be removed from your saved history.") },
             confirmButton = {
                 Button(onClick = {
+                    val problem = MoneyLedger.deleteError(logs, entry)
+                    if (problem != null) { android.widget.Toast.makeText(context, problem, android.widget.Toast.LENGTH_LONG).show(); return@Button }
                     val updated = logs.filterNot { it.id == entry.id }
                     logs = updated
                     persistEntries(updated)
@@ -1894,7 +1899,8 @@ private val chartPalette = listOf(Color(0xFF315CFF), Color(0xFF20B982), Color(0x
     val labels = days.map { dayLabelFormat.format(it) }
     val dates = days.map { dateFormat.format(it) }
     val studyValues = dates.map { date -> logs.filter { it.date == date && it.category == "Study" }.sumOf { it.amount.toIntOrNull() ?: 0 } }
-    val expenseValues = dates.map { date -> logs.filter { it.date == date && it.category == "Expense" }.sumOf { MoneyAmounts.value(it.amount) }.coerceIn(0.0, Int.MAX_VALUE.toDouble()).toInt() }
+    val personal = remember(logs) { MoneyLedger.personalEntries(logs) }
+    val expenseValues = dates.map { date -> personal.filter { it.date == date && it.category == "Expense" }.sumOf { MoneyAmounts.value(it.amount) }.coerceIn(0.0, Int.MAX_VALUE.toDouble()).toInt() }
     Card(onClick = onOpenInsights, colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1921,10 +1927,12 @@ private val chartPalette = listOf(Color(0xFF315CFF), Color(0xFF20B982), Color(0x
 }
 @Composable
 private fun HomeProgressVisual(study: Int, water: Int, spent: Double, studyGoal: Int, waterGoal: Int, todayLogs: List<LogEntry>, allLogs: List<LogEntry>, onGoalsClick: () -> Unit, onMoneyClick: () -> Unit) {
-    val totalIncome = allLogs.filter { it.category == "Income" }.sumOf { MoneyAmounts.value(it.amount) }
-    val totalExpense = allLogs.filter { it.category == "Expense" }.sumOf { MoneyAmounts.value(it.amount) }
-    val todayIncome = todayLogs.filter { it.category == "Income" }.sumOf { MoneyAmounts.value(it.amount) }
-    val todayExpense = todayLogs.filter { it.category == "Expense" }.sumOf { MoneyAmounts.value(it.amount) }
+    val personal = remember(allLogs) { MoneyLedger.personalEntries(allLogs) }
+    val personalToday = personal.filter { it.date == java.time.LocalDate.now().toString() }
+    val totalIncome = personal.filter { it.category == "Income" }.sumOf { MoneyAmounts.value(it.amount) }
+    val totalExpense = personal.filter { it.category == "Expense" }.sumOf { MoneyAmounts.value(it.amount) }
+    val todayIncome = personalToday.filter { it.category == "Income" }.sumOf { MoneyAmounts.value(it.amount) }
+    val todayExpense = personalToday.filter { it.category == "Expense" }.sumOf { MoneyAmounts.value(it.amount) }
     val studyProgress = if (studyGoal > 0) (study.toFloat() / studyGoal).coerceIn(0f, 1f) else 0f
     val waterProgress = if (waterGoal > 0) (water.toFloat() / waterGoal).coerceIn(0f, 1f) else 0f
     val balance = totalIncome - totalExpense

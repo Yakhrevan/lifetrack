@@ -64,7 +64,7 @@ internal object MoneyLedger {
             error == null && it.moneyKind.isNotBlank()
         }
         val refunds = mutableMapOf<String, Long>()
-        val byId = logs.associateBy { it.id }
+        val byId = logs.distinctBy { it.id }.associateBy { it.id }
         valid.sortedWith(compareBy<LogEntry> { it.date }.thenBy { if (it.moneyKind in claims || it.moneyKind == BORROWED) 0 else 1 }.thenBy { it.id }).forEach { e ->
             val value = amount(e) ?: return@forEach
             when (e.moneyKind) {
@@ -113,9 +113,9 @@ internal object MoneyLedger {
     /** Refunds restate the original purchase period, not current earned income. */
     fun personalEntries(logs: List<LogEntry>): List<LogEntry> {
         val invalid = snapshot(logs).issues.map { it.substringBefore(": ") }.toSet()
-        val refunds = logs.filter { it.moneyKind == REFUND && it.id !in invalid }
+        val refunds = logs.distinctBy { it.id }.filter { it.moneyKind == REFUND && it.id !in invalid }
             .groupBy { it.moneyLinkId }.mapValues { (_, values) -> values.sumOf { amount(it) ?: 0L } }
-        return logs.mapNotNull { e ->
+        return logs.distinctBy { it.id }.mapNotNull { e ->
             if (!isMoney(e)) return@mapNotNull e
             if (e.id in invalid) return@mapNotNull null
             if (e.moneyKind.isBlank()) {
