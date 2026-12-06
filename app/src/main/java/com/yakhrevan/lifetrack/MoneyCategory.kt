@@ -52,6 +52,9 @@ object MoneyCategory {
     /** User-created categories (observable so pickers update immediately). */
     val customExpenses = mutableStateListOf<String>()
     val customIncomes = mutableStateListOf<String>()
+    val sharedCategoryNames = mutableStateListOf<String>()
+    fun sharedKeys(): Set<String> = sharedCategoryNames.map { SmartCategoryEngine.key(it) }.toSet()
+    fun isShared(name: String): Boolean = SmartCategoryEngine.key(name) in sharedKeys()
     val customIconKeys = mutableStateMapOf<String, String>()
     val customColors = mutableStateMapOf<String, Long>()
     /** Legacy/current-month budget values retained for existing installs. */
@@ -97,7 +100,7 @@ object MoneyCategory {
         "entertainment", "movie", "sports",
         "salary", "work", "savings",
         "business", "investment", "gift",
-        "refund", "tax", "loan", "other"
+        "refund", "tax", "loan", "person", "other"
     )
 
     val colorPalette = listOf(
@@ -175,6 +178,7 @@ object MoneyCategory {
         "refund" -> Icons.Default.Replay
         "tax" -> Icons.Default.ReceiptLong
         "loan" -> Icons.Default.AccountBalance
+        "person" -> Icons.Default.Person
         else -> Icons.Default.Category
     }
 
@@ -202,7 +206,8 @@ object MoneyCategory {
     }
 
     fun optionsFor(transactionType: String): List<String> =
-        if (transactionType == "Income") incomes + customIncomes else expenses + customExpenses
+        ((if (transactionType == "Income") incomes + customIncomes else expenses + customExpenses) + sharedCategoryNames)
+            .distinctBy { SmartCategoryEngine.key(it) }
 
     fun normalize(value: String): String {
         val input = value.trim().lowercase(Locale.ROOT)
@@ -243,6 +248,8 @@ object MoneyCategory {
         customExpenses.addAll(read("custom_expense_categories"))
         customIncomes.clear()
         customIncomes.addAll(read("custom_income_categories"))
+        sharedCategoryNames.clear()
+        sharedCategoryNames.addAll(read("shared_categories").distinctBy { SmartCategoryEngine.key(it) })
         customIconKeys.clear()
         customColors.clear()
         categoryBudgets.clear()
@@ -312,6 +319,28 @@ object MoneyCategory {
         return null
     }
 
+    /** Edit metadata without rewriting historical rows or changing their category name. */
+    fun saveCategorySettings(context: Context, editingName: String?, transactionType: String, name: String,
+        iconKey: String, colorValue: Long, budgetLimit: Double?, shared: Boolean): String? {
+        val clean = name.trim()
+        if (editingName != null && clean != editingName) return "Keep the existing name to preserve transaction links."
+        if (shared && (expenses + incomes).any { it.equals(clean, true) }) return "Choose a unique custom name for a shared category."
+        if (editingName == null) {
+            if (shared && (customExpenses + customIncomes).any { it.equals(clean, true) }) return "Edit the existing category to enable shared tracking."
+            val error = addCustom(context, transactionType, clean, iconKey, colorValue, if (shared) null else budgetLimit)
+            if (error != null) return error
+        } else if ((customExpenses + customIncomes).none { it == editingName }) return "Category no longer exists."
+        val prefs = context.applicationContext.getSharedPreferences("lifetrack_money", Context.MODE_PRIVATE)
+        val next = sharedCategoryNames.filterNot { SmartCategoryEngine.key(it) == SmartCategoryEngine.key(clean) } + if (shared) listOf(clean) else emptyList()
+        val editor = prefs.edit().putString("shared_categories", JSONArray(next).toString())
+            .putString("category_icon_$clean", iconKey).putLong("category_color_$clean", colorValue)
+        if (!shared && budgetLimit != null && budgetLimit.isFinite() && budgetLimit > 0) editor.putString("category_budget_$clean", budgetLimit.toString())
+        else if (!shared) editor.remove("category_budget_$clean")
+        if (!editor.commit()) return "Could not save category settings."
+        load(context)
+        return null
+    }
+
     fun setCategoryBudget(
         context: Context,
         category: String,
@@ -341,6 +370,8 @@ object MoneyCategory {
     }
 
     fun deleteCustom(context: Context, transactionType: String, categoryName: String) {
+        // A shared name may be used by both transaction directions; disable tracking explicitly first.
+        if (isShared(categoryName)) return
         val list = if (transactionType == "Income") customIncomes else customExpenses
         list.remove(categoryName)
         customIconKeys.remove(categoryName)
