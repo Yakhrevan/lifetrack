@@ -60,6 +60,7 @@ internal fun CategoryDetailOverlay(
     logs: List<LogEntry>,
     personalCategoryLogs: List<LogEntry>,
     periodLabel: String,
+    sharedBalance: SmartCategoryEngine.Balance? = null,
     onDismiss: () -> Unit,
     onEditTransaction: (LogEntry) -> Unit
 ) {
@@ -94,6 +95,20 @@ internal fun CategoryDetailOverlay(
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(top = 12.dp, bottom = 90.dp)) {
+            if (sharedBalance != null) item {
+                Column(Modifier.fillMaxWidth().background(CardBg, RoundedCornerShape(20.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(when { sharedBalance.pending > 0 -> "Pending to receive"; sharedBalance.excess > 0 -> "Excess received"; else -> "Fully settled" }, color = TextMuted, fontSize = 13.sp)
+                    Text(moneyDisplay(kotlin.math.abs(sharedBalance.net) / 100.0), color = if (sharedBalance.pending > 0) GoldAccent else EmeraldIncome, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("All-time shared-category balance", color = TextMuted, fontSize = 11.sp)
+                    val ratio = if (sharedBalance.paid > 0) (sharedBalance.returned.toDouble() / sharedBalance.paid).coerceIn(0.0, 1.0) else 0.0
+                    LinearProgressIndicator(progress = { ratio.toFloat() }, modifier = Modifier.fillMaxWidth(), color = EmeraldIncome, trackColor = CardInner)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column { Text("Total paid", color = TextMuted, fontSize = 11.sp); Text(moneyDisplay(sharedBalance.paid / 100.0), color = CoralExpense, fontWeight = FontWeight.Bold) }
+                        Column { Text("Returned", color = TextMuted, fontSize = 11.sp); Text(moneyDisplay(sharedBalance.returned / 100.0), color = EmeraldIncome, fontWeight = FontWeight.Bold) }
+                    }
+                    if (sharedBalance.invalid > 0) Text("Invalid amounts excluded: ${sharedBalance.invalid}", color = GoldAccent, fontSize = 11.sp)
+                }
+            }
             item {
                 Surface(color = CardBg, shape = RoundedCornerShape(20.dp), border = BorderStroke(1.dp, CardBorder),
                     modifier = Modifier.fillMaxWidth()) {
@@ -111,7 +126,7 @@ internal fun CategoryDetailOverlay(
                                 Text(moneyDisplay(summary.income), color = EmeraldIncome, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                             }
                         }
-                        Text("Actual personal expense: " + moneyDisplay(actualExpense), color = CyanBrand, fontSize = 13.sp)
+                        if (sharedBalance == null) Text("Actual personal expense: " + moneyDisplay(actualExpense), color = CyanBrand, fontSize = 13.sp)
                         val gross = summary.income + summary.expense
                         if (gross > 0.0) Row(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape)) {
                             if (summary.expense > 0.0) Box(Modifier.weight((summary.expense / gross).toFloat()).fillMaxHeight().background(CoralExpense))
@@ -148,7 +163,7 @@ internal fun CategoryDetailOverlay(
                         tint = if (isIncome) EmeraldIncome else CoralExpense, modifier = Modifier.size(22.dp))
                     Column(Modifier.weight(1f)) {
                         Text(entry.title.ifBlank { categoryName }, color = TextWhite, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Text("${MoneyLedger.label(entry)} · ${entry.date}", color = TextMuted, fontSize = 11.sp)
+                        Text("${SmartCategoryEngine.label(entry, MoneyCategory.sharedKeys())} · ${entry.date}", color = TextMuted, fontSize = 11.sp)
                         if (entry.note.isNotBlank()) Text(entry.note, color = TextMuted, fontSize = 11.sp)
                     }
                     Text(if (amount == null) "Invalid amount" else (if (isIncome) "+" else "−") + moneyDisplay(amount),

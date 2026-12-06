@@ -93,7 +93,8 @@ fun MoneyScreen(
     var selectedCategoryScope by remember { mutableStateOf(MoneyDateScope(emptyList(), "All time")) }
     var showTransactionHistory by remember { mutableStateOf(false) }
     var showPeopleLedger by remember { mutableStateOf(false) }
-    val personalLogs = remember(logs) { MoneyLedger.personalEntries(logs) }
+    val sharedKeys = MoneyCategory.sharedKeys()
+    val personalLogs = remember(logs, sharedKeys) { MoneyLedger.personalEntries(logs, sharedKeys) }
 
     // Filter states. Overview intentionally starts at Overall for every new screen session.
     val currentMonthKey = remember { SimpleDateFormat("yyyy-MM", Locale.US).format(Date()) }
@@ -186,7 +187,11 @@ fun MoneyScreen(
                         showQuickAdd = true
                     },
                     onSeeAllTransactions = { showTransactionHistory = true },
-                    onOpenPeople = { showPeopleLedger = true }
+                    onOpenPeople = { showPeopleLedger = true },
+                    onOpenSharedCategory = { category ->
+                        selectedCategoryScope = MoneyDateScope(emptyList(), "All time")
+                        selectedCategoryForDetail = category
+                    }
                 )
                 1 -> MoneyAnalyticsTab(
                     logs = personalLogs,
@@ -291,6 +296,8 @@ fun MoneyScreen(
                 logs = selectedCategoryScope.entries(MoneyLedger.cashEntries(logs)),
                 personalCategoryLogs = selectedCategoryScope.entries(personalLogs),
                 periodLabel = selectedCategoryScope.label,
+                sharedBalance = SmartCategoryEngine.balances(logs, sharedKeys).firstOrNull { SmartCategoryEngine.key(it.name) == SmartCategoryEngine.key(cat) }
+                    ?: if (SmartCategoryEngine.key(cat) in sharedKeys) SmartCategoryEngine.Balance(cat, 0, 0, 0) else null,
                 onDismiss = { selectedCategoryForDetail = null },
                 onEditTransaction = {
                     editingTransaction = it
@@ -647,7 +654,8 @@ private fun MoneyOverviewTab(
     onSelectCategory: (String) -> Unit,
     onSelectTransaction: (LogEntry) -> Unit,
     onSeeAllTransactions: () -> Unit,
-    onOpenPeople: () -> Unit
+    onOpenPeople: () -> Unit,
+    onOpenSharedCategory: (String) -> Unit
 ) {
     val today = remember { java.time.LocalDate.now() }
     val selectedYearMonth = remember(selectedMonth) {
@@ -659,8 +667,12 @@ private fun MoneyOverviewTab(
         MoneyCategoryInsights.periodEntries(logs, selectedMonth, periodFilter, today)
     }
 
-    val personalActive = remember(logs, selectedMonth, periodFilter, today) {
-        MoneyCategoryInsights.periodEntries(MoneyLedger.personalEntries(logs), selectedMonth, periodFilter, today)
+    val sharedKeys = MoneyCategory.sharedKeys()
+    val sharedBalances = remember(logs, sharedKeys) { SmartCategoryEngine.balances(logs, sharedKeys) }
+    var ownExpenses by remember { mutableStateOf(false) }
+    var showSharedBalances by remember { mutableStateOf(false) }
+    val personalActive = remember(logs, sharedKeys, selectedMonth, periodFilter, today) {
+        MoneyCategoryInsights.periodEntries(MoneyLedger.personalEntries(logs, sharedKeys), selectedMonth, periodFilter, today)
     }
     val cashActive = remember(activeLogs) { MoneyLedger.cashEntries(activeLogs) }
     val personalSummary = remember(personalActive) { MoneyCategoryInsights.summary(personalActive) }
@@ -673,9 +685,9 @@ private fun MoneyOverviewTab(
     val totalBalance = totalIncome - totalExpense
 
     // Category breakdown and recent rows are derived from the same eligible transactions.
-    val chartLogs = cashActive
-    val categoryBreakdown = remember(chartLogs) {
-        MoneyCategoryInsights.expenseBreakdown(chartLogs)
+    val categoryBreakdown = remember(cashActive, personalActive, sharedKeys, ownExpenses) {
+        if (ownExpenses && sharedKeys.isNotEmpty()) MoneyCategoryInsights.expenseBreakdown(personalActive)
+        else SmartCategoryEngine.netBreakdown(cashActive, sharedKeys)
     }
 
     val recentTransactions = remember(activeLogs) {
@@ -809,10 +821,26 @@ private fun MoneyOverviewTab(
                 categoryBreakdown = categoryBreakdown,
                 periodLabel = MoneyCategoryInsights.periodLabel(selectedMonth, periodFilter, today),
                 periodFilter = periodFilter,
+                showTrackingModes = sharedKeys.isNotEmpty(),
+                ownExpenses = ownExpenses,
+                onModeChange = { ownExpenses = it },
                 onSelectCategory = onSelectCategory
             )
         }
 
+        if (sharedBalances.isNotEmpty()) item {
+            Surface(color = CardBg, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().clickable { showSharedBalances = true }) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Default.People, null, tint = GoldAccent)
+                    Column(Modifier.weight(1f)) {
+                        Text("Pending returns", color = TextWhite, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Text("${sharedBalances.count { it.pending > 0 }} outstanding · All time", color = TextMuted, fontSize = 11.sp)
+                    }
+                    Text(moneyDisplay(sharedBalances.sumOf { it.pending } / 100.0), color = GoldAccent, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Default.ChevronRight, "Open shared categories", tint = TextMuted)
+                }
+            }
+        }
         // 6. Recent Transactions List
         item {
             RecentTransactionsSection(
@@ -827,6 +855,20 @@ private fun MoneyOverviewTab(
             }
         }
     }
+    if (showSharedBalances) AlertDialog(onDismissRequest = { showSharedBalances = false }, title = { Text("Shared categories") },
+        text = {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                sharedBalances.forEach { balance ->
+                    Row(Modifier.fillMaxWidth().clickable { showSharedBalances = false; onOpenSharedCategory(balance.name) }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(balance.name, fontWeight = FontWeight.SemiBold)
+                            Text(when { balance.pending > 0 -> "Pending return"; balance.excess > 0 -> "Excess received"; else -> "Fully settled" }, fontSize = 11.sp)
+                        }
+                        Text(moneyDisplay(kotlin.math.abs(balance.net) / 100.0))
+                    }
+                }
+            }
+        }, confirmButton = { TextButton(onClick = { showSharedBalances = false }) { Text("Close") } })
 }
 
 // ==========================================
@@ -1094,6 +1136,9 @@ private fun ExpenseBreakdownDonutCard(
     categoryBreakdown: Map<String, Double>,
     periodLabel: String,
     periodFilter: String,
+    showTrackingModes: Boolean,
+    ownExpenses: Boolean,
+    onModeChange: (Boolean) -> Unit,
     onSelectCategory: (String) -> Unit
 ) {
     var showAllCategories by remember(periodLabel) { mutableStateOf(false) }
@@ -1112,6 +1157,13 @@ private fun ExpenseBreakdownDonutCard(
                 if (categories.size > 6) Text(if (showAllCategories) "Show less" else "See all >",
                     color = CyanBrand, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.clickable { showAllCategories = !showAllCategories })
+            }
+            if (showTrackingModes) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = !ownExpenses, onClick = { onModeChange(false) }, label = { Text("Net outflow", fontSize = 11.sp) })
+                    FilterChip(selected = ownExpenses, onClick = { onModeChange(true) }, label = { Text("Own expenses", fontSize = 11.sp) })
+                }
+                Text(if (ownExpenses) "Personal spending only" else "Returns offset the same shared category; positive net spending only", color = TextMuted, fontSize = 10.sp)
             }
             if (categories.isEmpty() || total <= 0.0) {
                 Text("No expenses in this period.", color = TextMuted, fontSize = 11.sp)
@@ -1160,8 +1212,10 @@ private fun ExpenseBreakdownDonutCard(
                                     Text(cat, color = TextWhite, fontSize = 11.sp, fontWeight = FontWeight.Medium,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
-                                Text(String.format(Locale.US, "%.1f%%", amount / total * 100.0),
-                                    color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Column(horizontalAlignment = Alignment.End) {
+                                    if (showTrackingModes) Text(moneyDisplay(amount), color = TextWhite, fontSize = 10.sp)
+                                    Text(String.format(Locale.US, "%.1f%%", amount / total * 100.0), color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
