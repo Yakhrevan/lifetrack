@@ -570,6 +570,10 @@ class MainActivity:ComponentActivity(){
         repository.saveEntries(entries)
     }
     fun openEdit(entry: LogEntry) {
+        if (entry.moneyKind.isNotBlank()) {
+            android.widget.Toast.makeText(context, "Edit classified records in Money → People & settlements", android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
         editingEntry = entry
         editTitle = entry.title
         editAmount = entry.amount
@@ -2304,7 +2308,7 @@ internal fun fetchLifeTrackWeather(city: String): String {
     }
 }
 private fun exportCsv(context:Context,logs:List<LogEntry>) {
-    val csv=buildString { appendLine("date,type,transaction_category,title,amount,note"); logs.forEach { e -> appendLine(listOf(e.date,e.category,e.moneyCategory,e.title,e.amount,e.note).joinToString(",") { cell ->
+    val csv=buildString { appendLine("date,type,transaction_category,title,amount,note,transaction_id,money_kind,person,own_share,linked_id,due_date"); logs.forEach { e -> appendLine(listOf(e.date,e.category,e.moneyCategory,e.title,e.amount,e.note,e.id,e.moneyKind,e.moneyPerson,e.moneyOwnShare,e.moneyLinkId,e.moneyDueDate).joinToString(",") { cell ->
                 val first = cell.firstOrNull()
                 val safe = if (first == '=' || first == '+' || first == '-' || first == '@' || first == '\t' || first == '\r') "'" + cell else cell
                 "\"" + safe.replace("\"", "\"\"") + "\""

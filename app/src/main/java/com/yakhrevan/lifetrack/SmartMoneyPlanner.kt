@@ -49,10 +49,11 @@ private const val MONEY_PLANNER_PREFS = "lifetrack_money_planner"
 
 @Composable
 internal fun MonthlyStatementCard(logs: List<LogEntry>, modifier: Modifier = Modifier) {
+    val personal = remember(logs) { MoneyLedger.personalEntries(logs) }
     val month = YearMonth.now()
     val range = AnalyticsEngine.DateRange(month.atDay(1), month.atEndOfMonth())
-    val income = AnalyticsEngine.aggregate(logs, range, "Income").total
-    val expenses = AnalyticsEngine.aggregate(logs, range, "Expense").total
+    val income = AnalyticsEngine.aggregate(personal, range, "Income").total
+    val expenses = AnalyticsEngine.aggregate(personal, range, "Expense").total
     val net = income - expenses
     val rate = if (income > 0.0) (net / income * 100.0).coerceIn(-100.0, 100.0) else null
     val currency = { value: Double -> "₹" + String.format(Locale.US, "%,.0f", value) }
@@ -79,8 +80,8 @@ internal fun MonthlyStatementCard(logs: List<LogEntry>, modifier: Modifier = Mod
             val trendMonths = (5 downTo 0).map { monthOffset ->
                 val monthItem = month.minusMonths(monthOffset.toLong())
                 val monthRange = AnalyticsEngine.DateRange(monthItem.atDay(1), monthItem.atEndOfMonth())
-                val monthIncome = AnalyticsEngine.aggregate(logs, monthRange, "Income").total
-                val monthExpense = AnalyticsEngine.aggregate(logs, monthRange, "Expense").total
+                val monthIncome = AnalyticsEngine.aggregate(personal, monthRange, "Income").total
+                val monthExpense = AnalyticsEngine.aggregate(personal, monthRange, "Expense").total
                 val monthRate = if (monthIncome > 0.0) ((monthIncome - monthExpense) / monthIncome * 100.0).coerceIn(-100.0, 100.0) else null
                 Triple(monthItem, monthRate, monthIncome)
             }
@@ -93,7 +94,7 @@ internal fun MonthlyStatementCard(logs: List<LogEntry>, modifier: Modifier = Mod
                     }
                 }
             }
-            Text("Calculated from saved transactions. A missing income baseline is shown as —, not 0%.", color = LifeTrackColors.TextSecondary, fontSize = 10.sp)
+            Text("Personal earnings and expenses; excludes settlement principal. A missing income baseline is shown as —, not 0%.", color = LifeTrackColors.TextSecondary, fontSize = 10.sp)
             Text("Calculated from saved transactions dated in the current calendar month.", color = LifeTrackColors.TextSecondary, fontSize = 10.sp)
         }
     }

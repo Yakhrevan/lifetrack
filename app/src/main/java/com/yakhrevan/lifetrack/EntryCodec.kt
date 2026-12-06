@@ -37,7 +37,10 @@ internal object EntryCodec {
                 date = item.optString("d"),
                 note = item.optString("n"),
                 id = id.ifBlank { UUID.randomUUID().toString() },
-                moneyCategory = item.optString("mc").ifBlank { "Other" }
+                moneyCategory = item.optString("mc").ifBlank { "Other" },
+                moneyKind = item.optString("mk"), moneyPerson = item.optString("mp"),
+                moneyOwnShare = item.optString("ms"), moneyLinkId = item.optString("ml"),
+                moneyDueDate = item.optString("md")
             )
         }
         return DecodeResult(entries, skipped, needsRewrite)
@@ -50,6 +53,8 @@ internal object EntryCodec {
                 JSONObject()
                     .put("id", e.id).put("mc", e.moneyCategory).put("c", e.category)
                     .put("t", e.title).put("a", e.amount).put("d", e.date).put("n", e.note)
+                    .put("mk", e.moneyKind).put("mp", e.moneyPerson).put("ms", e.moneyOwnShare)
+                    .put("ml", e.moneyLinkId).put("md", e.moneyDueDate)
             )
         }
         return array.toString()
