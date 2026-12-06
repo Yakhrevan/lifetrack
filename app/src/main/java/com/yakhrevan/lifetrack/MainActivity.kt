@@ -566,9 +566,8 @@ class MainActivity:ComponentActivity(){
         fmt.format(start.time) to fmt.format(end.time)
     }
     val previousInsightLogs = if (insightPeriod == "All time") emptyList() else logs.filter { it.date >= previousBounds.first && it.date <= previousBounds.second }
-    fun persistEntries(entries: List<LogEntry>) {
-        repository.saveEntries(entries)
-    }
+    fun commitEntry(entry: LogEntry) { logs = repository.upsert(entry) }
+    fun removeEntry(entry: LogEntry) { logs = repository.delete(entry.id) }
     fun openEdit(entry: LogEntry) {
         if (entry.moneyKind.isNotBlank()) {
             android.widget.Toast.makeText(context, "Edit classified records in Money → People & settlements", android.widget.Toast.LENGTH_LONG).show()
@@ -597,8 +596,7 @@ class MainActivity:ComponentActivity(){
             note = note,
             moneyCategory = if (cat == "Expense" || cat == "Income") moneyCategory else "Other"
         )
-        logs=listOf(row)+logs
-        persistEntries(logs)
+        commitEntry(row)
         add=false; title=""; amount=""; note=""; moneyCategory="Other"; entryDate = today; validationError=null
     }
     Scaffold(
@@ -999,26 +997,28 @@ class MainActivity:ComponentActivity(){
             "Habits & Routines" -> HabitsRoutinesScreen(
                 modifier = Modifier.fillMaxSize().padding(padding),
                 onHabitCompleted = { name, completed ->
-                    val existing = logs.any { it.category == "Care" && it.title == name && it.date == today && it.note == "Routine completed" }
-                    logs = when {
-                        completed && !existing -> listOf(LogEntry("Care", name, "1", today, "Routine completed")) + logs
-                        !completed -> logs.filterNot { it.category == "Care" && it.title == name && it.date == today && it.note == "Routine completed" }
-                        else -> logs
+                    logs = repository.mutateEntries { current ->
+                        val matches: (LogEntry) -> Boolean = { it.category == "Care" && it.title == name && it.date == today && it.note == "Routine completed" }
+                        when {
+                            completed && current.none(matches) -> listOf(LogEntry("Care", name, "1", today, "Routine completed")) + current
+                            !completed -> current.filterNot(matches)
+                            else -> current
+                        }
                     }
-                    persistEntries(logs)
                 }
             )
             "Habits" -> HabitsScreen(
                 modifier = Modifier.fillMaxSize().padding(padding),
                 onNavigateBack = navigateBack,
                 onHabitCompletedCallback = { name, completed ->
-                    val existing = logs.any { it.category == "Care" && it.title == name && it.date == today && it.note == "Routine completed" }
-                    logs = when {
-                        completed && !existing -> listOf(LogEntry("Care", name, "1", today, "Routine completed")) + logs
-                        !completed -> logs.filterNot { it.category == "Care" && it.title == name && it.date == today && it.note == "Routine completed" }
-                        else -> logs
+                    logs = repository.mutateEntries { current ->
+                        val matches: (LogEntry) -> Boolean = { it.category == "Care" && it.title == name && it.date == today && it.note == "Routine completed" }
+                        when {
+                            completed && current.none(matches) -> listOf(LogEntry("Care", name, "1", today, "Routine completed")) + current
+                            !completed -> current.filterNot(matches)
+                            else -> current
+                        }
                     }
-                    persistEntries(logs)
                 }
             )
             "Routines" -> RoutinesScreen(
@@ -1043,27 +1043,17 @@ class MainActivity:ComponentActivity(){
                 },
                 onSaveSession = { sessionTitle, minutes, sessionNote ->
                     val row = LogEntry("Study", sessionTitle, minutes.toString(), today, sessionNote)
-                    logs = listOf(row) + logs
-                    persistEntries(logs)
+                    commitEntry(row)
                 },
                 modifier = Modifier.fillMaxSize().padding(padding)
             )
             "Categories" -> MoneyScreen(
                 logs = logs.filter { it.category == "Expense" || it.category == "Income" },
                 onSaveTransaction = { entry ->
-                    val existingIndex = logs.indexOfFirst { it.id == entry.id }
-                    val updated = if (existingIndex != -1) {
-                        logs.toMutableList().apply { set(existingIndex, entry) }
-                    } else {
-                        listOf(entry) + logs
-                    }
-                    logs = updated
-                    persistEntries(updated)
+                    runCatching { commitEntry(entry) }.onFailure { android.widget.Toast.makeText(context, it.message ?: "Save failed", android.widget.Toast.LENGTH_LONG).show() }
                 },
                 onDeleteTransaction = { entry ->
-                    val updated = logs.filterNot { it.id == entry.id }
-                    logs = updated
-                    persistEntries(updated)
+                    runCatching { removeEntry(entry) }.onFailure { android.widget.Toast.makeText(context, it.message ?: "Delete failed", android.widget.Toast.LENGTH_LONG).show() }
                 },
                 onAdd = { selected -> cat = selected; entryDate = today; add = true },
                 onEdit = { openEdit(it) },
@@ -1075,19 +1065,10 @@ class MainActivity:ComponentActivity(){
             "Money" -> MoneyScreen(
                 logs = logs.filter { it.category == "Expense" || it.category == "Income" },
                 onSaveTransaction = { entry ->
-                    val existingIndex = logs.indexOfFirst { it.id == entry.id }
-                    val updated = if (existingIndex != -1) {
-                        logs.toMutableList().apply { set(existingIndex, entry) }
-                    } else {
-                        listOf(entry) + logs
-                    }
-                    logs = updated
-                    persistEntries(updated)
+                    runCatching { commitEntry(entry) }.onFailure { android.widget.Toast.makeText(context, it.message ?: "Save failed", android.widget.Toast.LENGTH_LONG).show() }
                 },
                 onDeleteTransaction = { entry ->
-                    val updated = logs.filterNot { it.id == entry.id }
-                    logs = updated
-                    persistEntries(updated)
+                    runCatching { removeEntry(entry) }.onFailure { android.widget.Toast.makeText(context, it.message ?: "Delete failed", android.widget.Toast.LENGTH_LONG).show() }
                 },
                 initialQuickAddType = moneyInitialQuickAddType,
                 onResetQuickAddType = { moneyInitialQuickAddType = null },
@@ -1502,8 +1483,8 @@ class MainActivity:ComponentActivity(){
             title={Text("Delete tracker entries?")},
             text={Text("This permanently deletes tracker entries from History. Routine definitions, hydration totals and reminder preferences are stored separately and are not cleared by this action. Export a CSV first if you need a copy.")},
             confirmButton={Button(onClick={
-                logs=emptyList()
                 repository.clearEntries()
+                logs = repository.loadEntries()
                 confirmClear=false
             },colors=ButtonDefaults.buttonColors(containerColor=Color(0xFF6A263B))) { Text("Delete entries") }},
             dismissButton={TextButton(onClick={confirmClear=false}) { Text("Cancel") }}
@@ -1558,8 +1539,8 @@ class MainActivity:ComponentActivity(){
                         val candidate = updated.first { it.id == entry.id }
                         val moneyError = MoneyLedger.changeError(logs, candidate)
                         if (moneyError != null) { validationError = moneyError; return@Button }
-                        logs = updated
-                        persistEntries(updated)
+                        val saved = runCatching { commitEntry(candidate) }
+                        if (saved.isFailure) { validationError = saved.exceptionOrNull()?.message ?: "Save failed"; return@Button }
                         editingEntry = null
                         editDate = today
                         validationError = null
@@ -1579,9 +1560,7 @@ class MainActivity:ComponentActivity(){
                 Button(onClick = {
                     val problem = MoneyLedger.deleteError(logs, entry)
                     if (problem != null) { android.widget.Toast.makeText(context, problem, android.widget.Toast.LENGTH_LONG).show(); return@Button }
-                    val updated = logs.filterNot { it.id == entry.id }
-                    logs = updated
-                    persistEntries(updated)
+                    runCatching { removeEntry(entry) }.onFailure { android.widget.Toast.makeText(context, it.message ?: "Delete failed", android.widget.Toast.LENGTH_LONG).show() }
                     deletingEntry = null
                 }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8B2635))) { Text("Delete entry") }
             },

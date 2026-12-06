@@ -16,7 +16,7 @@ internal data class LifeTrackBackupData(
  */
 internal object LifeTrackBackup {
     private const val FORMAT = "lifetrack_backup"
-    private const val VERSION = 1
+    private const val VERSION = 2
     private const val MAX_BACKUP_CHARS = 10 * 1024 * 1024
     private val preferenceFiles = listOf(
         "lifetrack_profile",
@@ -35,7 +35,10 @@ internal object LifeTrackBackup {
         "lifetrack_tasks_v2",
         "lifetrack_notes_v2",
         "lifetrack_personal_goals_v2",
-        "lifetrack_settings_v2"
+        "lifetrack_settings_v2",
+        "lifetrack_money_planner",
+        "lifetrack_alarm_mode",
+        "lifetrack_study_timer"
     )
 
     fun encode(context: Context, entries: List<LogEntry>): String {
@@ -44,7 +47,8 @@ internal object LifeTrackBackup {
             val prefs = context.applicationContext.getSharedPreferences(fileName, Context.MODE_PRIVATE)
             val values = JSONObject()
             prefs.all.forEach { (key, value) ->
-                encodePreference(value)?.let { values.put(key, it) }
+                if (fileName != "lifetrack_water_v2" || key != "water_entries_list")
+                    encodePreference(value)?.let { values.put(key, it) }
             }
             preferencesJson.put(fileName, values)
         }
@@ -61,7 +65,9 @@ internal object LifeTrackBackup {
         val trimmed = raw.trim()
         require(trimmed.isNotEmpty()) { "Backup file is empty." }
         if (trimmed.startsWith("[")) {
-            return LifeTrackBackupData(EntryCodec.decode(trimmed).entries, null)
+            val decoded = EntryCodec.decode(trimmed)
+            require(decoded.skippedRaw.isEmpty()) { "Backup contains unreadable entries." }
+            return LifeTrackBackupData(decoded.entries, null)
         }
         val root = JSONObject(trimmed)
         require(root.optString("format") == FORMAT) { "This is not a LifeTrack backup." }
@@ -70,8 +76,11 @@ internal object LifeTrackBackup {
         val preferences = root.optJSONObject("preferences")
             ?: error("Backup is missing settings data or the preferences field is invalid.")
         validatePreferences(preferences)
-        val entries = EntryCodec.decode(entriesJson.toString()).entries
-        return LifeTrackBackupData(entries, preferences)
+        val decoded = EntryCodec.decode(entriesJson.toString())
+        require(decoded.skippedRaw.isEmpty()) { "Backup contains unreadable entries." }
+        val legacyWater = if (root.optInt("version") == 1) preferences.optJSONObject("lifetrack_water_v2")
+            ?.optJSONObject("water_entries_list")?.optString("value") else null
+        return LifeTrackBackupData(WaterEntryMigration.merge(decoded.entries, legacyWater), preferences)
     }
 
     /** Stage a disk-durable rollback before changing any module, so process death is recoverable. */

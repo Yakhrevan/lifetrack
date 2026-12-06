@@ -153,80 +153,23 @@ object WaterRepository {
      * so that entries logged from anywhere (Home, Voice Assistant, Quick Add)
      * are never missed or duplicated.
      */
-    fun loadEntries(context: Context, canonicalLogs: List<LogEntry>? = null): List<WaterEntry> {
-        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val jsonStr = prefs.getString(KEY_ENTRIES, null)
-        val list = mutableListOf<WaterEntry>()
+    fun loadEntries(context: Context, canonicalLogs: List<LogEntry>? = null): List<WaterEntry> =
+        LifeTrackRepository(context).loadEntries().filter { it.category.equals("Water", true) }.mapNotNull { row ->
+            val amount = row.amount.toIntOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
+            val timestamp = row.waterTimestamp.takeIf { it > 0 } ?: runCatching {
+                LocalDate.parse(row.date).atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            }.getOrDefault(0L)
+            WaterEntry(row.id, amount, DrinkType.fromString(row.title), timestamp, row.date,
+                row.waterTime.ifBlank { "12:00 PM" }, row.note)
+        }.sortedByDescending { it.timestamp }
 
-        if (!jsonStr.isNullOrBlank()) {
-            runCatching {
-                val arr = JSONArray(jsonStr)
-                for (i in 0 until arr.length()) {
-                    val obj = arr.getJSONObject(i)
-                    list.add(
-                        WaterEntry(
-                            id = obj.optString("id", UUID.randomUUID().toString()),
-                            amountMl = obj.optInt("amountMl", 250),
-                            drinkType = DrinkType.fromString(obj.optString("drinkType", "WATER")),
-                            timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
-                            date = obj.optString("date", LocalDate.now().toString()),
-                            time = obj.optString("time", "12:00 PM"),
-                            note = obj.optString("note", "")
-                        )
-                    )
-                }
-            }
-        }
-
-        // Merge any Water entries from canonical LogEntry list that aren't in WaterEntry list
-        val logs = canonicalLogs ?: runCatching { LifeTrackRepository(context).loadEntries() }.getOrDefault(emptyList())
-        val existingIds = list.map { it.id }.toSet()
-        val missingFromWater = logs.filter { it.category.equals("Water", ignoreCase = true) && !existingIds.contains(it.id) }
-
-        if (missingFromWater.isNotEmpty()) {
-            missingFromWater.forEach { logEntry ->
-                val amt = logEntry.amount.trim().toIntOrNull() ?: 250
-                val dType = DrinkType.fromString(logEntry.title)
-                list.add(
-                    WaterEntry(
-                        id = logEntry.id,
-                        amountMl = amt,
-                        drinkType = dType,
-                        timestamp = System.currentTimeMillis(),
-                        date = logEntry.date,
-                        time = "12:00 PM",
-                        note = logEntry.note
-                    )
-                )
-            }
-            // Save synchronized state back
-            saveRawEntries(context, list)
-        }
-
-        return list.sortedByDescending { it.timestamp }
-    }
-
-    private fun saveRawEntries(context: Context, entries: List<WaterEntry>) {
-        val arr = JSONArray()
-        entries.forEach { e ->
-            val obj = JSONObject().apply {
-                put("id", e.id)
-                put("amountMl", e.amountMl)
-                put("drinkType", e.drinkType.name)
-                put("timestamp", e.timestamp)
-                put("date", e.date)
-                put("time", e.time)
-                put("note", e.note)
-            }
-            arr.put(obj)
-        }
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(KEY_ENTRIES, arr.toString())
-            .apply()
-    }
+    private fun WaterEntry.toLog() = LogEntry("Water", drinkType.label, amountMl.toString(),
+        date, note, id, waterTime = time, waterTimestamp = timestamp)
 
     fun saveEntries(context: Context, entries: List<WaterEntry>) {
-        saveRawEntries(context, entries)
+        LifeTrackRepository(context).mutateEntries { current ->
+            current.filterNot { it.category.equals("Water", true) } + entries.map { it.toLog() }
+        }
     }
 
     fun addEntry(
@@ -237,90 +180,28 @@ object WaterRepository {
         time: String? = null,
         note: String = ""
     ): WaterEntry {
-        val formattedTime = time ?: LocalTime.now().format(timeFormatter)
-        val entry = WaterEntry(
-            id = UUID.randomUUID().toString(),
-            amountMl = amountMl.coerceIn(10, 5000),
-            drinkType = drinkType,
-            timestamp = System.currentTimeMillis(),
-            date = date,
-            time = formattedTime,
-            note = note
-        )
-
-        // 1. Save to WaterRepository
-        val current = loadEntries(context)
-        saveRawEntries(context, listOf(entry) + current)
-
-        // 2. Synchronize to LifeTrack canonical repository with matching ID
-        syncToCanonicalLog(context, entry)
-
-        // 3. Clear snooze on logging since user just logged water
+        val entry = WaterEntry(amountMl = amountMl.coerceIn(10, 5000), drinkType = drinkType,
+            timestamp = System.currentTimeMillis(), date = date,
+            time = time ?: LocalTime.now().format(timeFormatter), note = note)
+        LifeTrackRepository(context).upsert(entry.toLog())
         val settings = loadSettings(context)
-        if (settings.snoozeUntilMs > System.currentTimeMillis()) {
-            saveSettings(context, settings.copy(snoozeUntilMs = 0L))
-        }
-
+        if (settings.snoozeUntilMs > System.currentTimeMillis()) saveSettings(context, settings.copy(snoozeUntilMs = 0L))
         LifeTrackWidgetUpdater.updateAll(context)
-
         return entry
     }
 
     fun updateEntry(context: Context, updated: WaterEntry) {
-        val current = loadEntries(context)
-        val list = current.map { if (it.id == updated.id) updated else it }
-        saveRawEntries(context, list)
-        updateCanonicalLog(context, updated)
+        LifeTrackRepository(context).mutateEntries { current ->
+            current.map { if (it.id == updated.id && it.category.equals("Water", true)) updated.toLog() else it }
+        }
+        LifeTrackWidgetUpdater.updateAll(context)
     }
 
     fun deleteEntry(context: Context, entryId: String) {
-        val current = loadEntries(context)
-        val list = current.filterNot { it.id == entryId }
-        saveRawEntries(context, list)
-        deleteFromCanonicalLog(context, entryId)
-    }
-
-    // Canonical LifeTrackRepository Synchronizers
-    private fun syncToCanonicalLog(context: Context, entry: WaterEntry) {
-        runCatching {
-            val repo = LifeTrackRepository(context)
-            val logs = repo.loadEntries()
-            val logEntry = LogEntry(
-                category = "Water",
-                title = entry.drinkType.label,
-                amount = entry.amountMl.toString(),
-                date = entry.date,
-                note = entry.note,
-                id = entry.id
-            )
-            repo.saveEntries(listOf(logEntry) + logs.filterNot { it.id == entry.id })
+        LifeTrackRepository(context).mutateEntries { current ->
+            current.filterNot { it.id == entryId && it.category.equals("Water", true) }
         }
-    }
-
-    private fun updateCanonicalLog(context: Context, entry: WaterEntry) {
-        runCatching {
-            val repo = LifeTrackRepository(context)
-            val logs = repo.loadEntries()
-            val updated = logs.map {
-                if (it.id == entry.id) {
-                    it.copy(
-                        title = entry.drinkType.label,
-                        amount = entry.amountMl.toString(),
-                        date = entry.date,
-                        note = entry.note
-                    )
-                } else it
-            }
-            repo.saveEntries(updated)
-        }
-    }
-
-    private fun deleteFromCanonicalLog(context: Context, entryId: String) {
-        runCatching {
-            val repo = LifeTrackRepository(context)
-            val logs = repo.loadEntries()
-            repo.saveEntries(logs.filterNot { it.id == entryId })
-        }
+        LifeTrackWidgetUpdater.updateAll(context)
     }
 
     // ------------------------------------------

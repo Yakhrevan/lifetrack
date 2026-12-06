@@ -157,8 +157,7 @@ object VoiceBotActionExecutor {
             moneyCategory = action.category ?: "Other"
         )
 
-        val current = repo.loadEntries()
-        repo.saveEntries(listOf(entry) + current)
+        repo.upsert(entry)
 
         return SingleExecutionResult(
             isSuccess = true,
@@ -285,7 +284,7 @@ object VoiceBotActionExecutor {
             date = action.date ?: LocalDate.now().toString(),
             note = "Voice logged session"
         )
-        repo.saveEntries(listOf(logRow) + repo.loadEntries())
+        repo.upsert(logRow)
 
         return SingleExecutionResult(
             isSuccess = true,
@@ -364,8 +363,7 @@ object VoiceBotActionExecutor {
                 }
                 VoiceModule.EXPENSE, VoiceModule.INCOME -> {
                     val repo = LifeTrackRepository(context)
-                    val updated = repo.loadEntries().filterNot { it.id == recordId }
-                    repo.saveEntries(updated)
+                    repo.delete(recordId)
                     true
                 }
                 VoiceModule.TASK -> {
@@ -378,7 +376,7 @@ object VoiceBotActionExecutor {
                 }
                 VoiceModule.STUDY -> {
                     val repo = LifeTrackRepository(context)
-                    repo.saveEntries(repo.loadEntries().filterNot { it.id == recordId })
+                    repo.delete(recordId)
                     true
                 }
                 VoiceModule.CALENDAR -> {

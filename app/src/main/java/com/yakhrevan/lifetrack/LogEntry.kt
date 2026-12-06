@@ -20,5 +20,8 @@ data class LogEntry(
     val moneyPerson: String = "",
     val moneyOwnShare: String = "",
     val moneyLinkId: String = "",
-    val moneyDueDate: String = ""
+    val moneyDueDate: String = "",
+    val moneyPersonId: String = "",
+    val waterTime: String = "",
+    val waterTimestamp: Long = 0L
 )

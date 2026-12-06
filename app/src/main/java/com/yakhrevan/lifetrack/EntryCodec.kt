@@ -40,7 +40,8 @@ internal object EntryCodec {
                 moneyCategory = item.optString("mc").ifBlank { "Other" },
                 moneyKind = item.optString("mk"), moneyPerson = item.optString("mp"),
                 moneyOwnShare = item.optString("ms"), moneyLinkId = item.optString("ml"),
-                moneyDueDate = item.optString("md")
+                moneyDueDate = item.optString("md"), moneyPersonId = item.optString("mpi"),
+                waterTime = item.optString("wt"), waterTimestamp = item.optLong("wts", 0L)
             )
         }
         return DecodeResult(entries, skipped, needsRewrite)
@@ -55,6 +56,7 @@ internal object EntryCodec {
                     .put("t", e.title).put("a", e.amount).put("d", e.date).put("n", e.note)
                     .put("mk", e.moneyKind).put("mp", e.moneyPerson).put("ms", e.moneyOwnShare)
                     .put("ml", e.moneyLinkId).put("md", e.moneyDueDate)
+                    .put("mpi", e.moneyPersonId).put("wt", e.waterTime).put("wts", e.waterTimestamp)
             )
         }
         return array.toString()
