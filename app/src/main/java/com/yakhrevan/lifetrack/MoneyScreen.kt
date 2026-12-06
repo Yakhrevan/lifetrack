@@ -1293,7 +1293,7 @@ private fun RecentTransactionsSection(
                     // Title & Note/Payment
                     Column(Modifier.weight(1f)) {
                         Text(entry.title.ifBlank { catName }, color = TextWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        val subtitle = MoneyLedger.label(entry) + " · " + if (entry.note.isNotBlank()) "${entry.date} · ${entry.note}" else entry.date
+                        val subtitle = SmartCategoryEngine.label(entry, MoneyCategory.sharedKeys()) + " · " + if (entry.note.isNotBlank()) "${entry.date} · ${entry.note}" else entry.date
                         Text(subtitle, color = TextMuted, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
 

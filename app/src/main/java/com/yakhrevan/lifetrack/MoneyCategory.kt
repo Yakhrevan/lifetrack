@@ -327,13 +327,17 @@ object MoneyCategory {
         if (shared && (expenses + incomes).any { it.equals(clean, true) }) return "Choose a unique custom name for a shared category."
         if (editingName == null) {
             if (shared && (customExpenses + customIncomes).any { it.equals(clean, true) }) return "Edit the existing category to enable shared tracking."
-            val error = addCustom(context, transactionType, clean, iconKey, colorValue, if (shared) null else budgetLimit)
-            if (error != null) return error
+            nameError(clean, optionsFor(transactionType))?.let { return it }
         } else if ((customExpenses + customIncomes).none { it == editingName }) return "Category no longer exists."
         val prefs = context.applicationContext.getSharedPreferences("lifetrack_money", Context.MODE_PRIVATE)
         val next = sharedCategoryNames.filterNot { SmartCategoryEngine.key(it) == SmartCategoryEngine.key(clean) } + if (shared) listOf(clean) else emptyList()
         val editor = prefs.edit().putString("shared_categories", JSONArray(next).toString())
             .putString("category_icon_$clean", iconKey).putLong("category_color_$clean", colorValue)
+        if (editingName == null) {
+            val list = if (transactionType == "Income") customIncomes else customExpenses
+            val key = if (transactionType == "Income") "custom_income_categories" else "custom_expense_categories"
+            editor.putString(key, JSONArray(list.toList() + clean).toString())
+        }
         if (!shared && budgetLimit != null && budgetLimit.isFinite() && budgetLimit > 0) editor.putString("category_budget_$clean", budgetLimit.toString())
         else if (!shared) editor.remove("category_budget_$clean")
         if (!editor.commit()) return "Could not save category settings."

@@ -99,8 +99,8 @@ internal fun CategoryDetailOverlay(
                 Column(Modifier.fillMaxWidth().background(CardBg, RoundedCornerShape(20.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(when { sharedBalance.pending > 0 -> "Pending to receive"; sharedBalance.excess > 0 -> "Excess received"; else -> "Fully settled" }, color = TextMuted, fontSize = 13.sp)
                     Text(moneyDisplay(kotlin.math.abs(sharedBalance.net) / 100.0), color = if (sharedBalance.pending > 0) GoldAccent else EmeraldIncome, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
-                    Text("All-time shared-category balance", color = TextMuted, fontSize = 11.sp)
-                    val ratio = if (sharedBalance.paid > 0) (sharedBalance.returned.toDouble() / sharedBalance.paid).coerceIn(0.0, 1.0) else 0.0
+                    Text("All-time balance · ordinary entries", color = TextMuted, fontSize = 11.sp)
+                    val ratio = if (sharedBalance.paid > 0) (sharedBalance.returned.toDouble() / sharedBalance.paid).coerceIn(0.0, 1.0) else if (sharedBalance.returned == 0L) 1.0 else 0.0
                     LinearProgressIndicator(progress = { ratio.toFloat() }, modifier = Modifier.fillMaxWidth(), color = EmeraldIncome, trackColor = CardInner)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Column { Text("Total paid", color = TextMuted, fontSize = 11.sp); Text(moneyDisplay(sharedBalance.paid / 100.0), color = CoralExpense, fontWeight = FontWeight.Bold) }
@@ -109,11 +109,11 @@ internal fun CategoryDetailOverlay(
                     if (sharedBalance.invalid > 0) Text("Invalid amounts excluded: ${sharedBalance.invalid}", color = GoldAccent, fontSize = 11.sp)
                 }
             }
-            item {
+            if (sharedBalance == null || periodLabel != "All time" || categoryEntries.any { it.moneyKind.isNotBlank() }) item {
                 Surface(color = CardBg, shape = RoundedCornerShape(20.dp), border = BorderStroke(1.dp, CardBorder),
                     modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(if (categoryEntries.any { it.moneyKind.isNotBlank() }) "Net cash outflow" else summary.netLabel, color = TextMuted, fontSize = 13.sp)
+                        Text(if (sharedBalance != null) "Selected period · Net cash outflow" else if (categoryEntries.any { it.moneyKind.isNotBlank() }) "Net cash outflow" else summary.netLabel, color = TextMuted, fontSize = 13.sp)
                         Text(moneyDisplay(if (categoryEntries.any { it.moneyKind.isNotBlank() }) summary.netExpense else kotlin.math.abs(summary.netExpense)), color = netColor, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
                         Text("Cash out minus cash in · ${categoryEntries.size} transactions", color = TextMuted, fontSize = 11.sp)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
