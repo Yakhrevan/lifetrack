@@ -118,13 +118,13 @@ internal object MoneyLedger {
     fun cashEntries(logs: List<LogEntry>) = logs.filter { isMoney(it) && it.moneyKind != TRANSFER }
 
     /** Refunds restate the original purchase period, not current earned income. */
-    fun personalEntries(logs: List<LogEntry>): List<LogEntry> {
+    fun personalEntries(logs: List<LogEntry>, sharedKeys: Set<String> = emptySet()): List<LogEntry> {
         val invalid = snapshot(logs).issues.map { it.substringBefore(": ") }.toSet()
         val refunds = logs.distinctBy { it.id }.filter { it.moneyKind == REFUND && it.id !in invalid }
             .groupBy { it.moneyLinkId }.mapValues { (_, values) -> values.sumOf { amount(it) ?: 0L } }
         return logs.distinctBy { it.id }.mapNotNull { e ->
             if (!isMoney(e)) return@mapNotNull e
-            if (e.id in invalid) return@mapNotNull null
+            if (e.id in invalid || SmartCategoryEngine.isSharedEntry(e, sharedKeys)) return@mapNotNull null
             if (e.moneyKind.isBlank()) {
                 val refund = refunds[e.id] ?: 0L
                 if (refund == 0L) return@mapNotNull e

@@ -546,7 +546,7 @@ class MainActivity:ComponentActivity(){
     val weekLogs = logs.filter { it.date >= weekStart && it.date <= today }
     val water=daily.filter { it.category=="Water" }.sumOf { it.amount.toIntOrNull()?:0 }
     val study=daily.filter { it.category=="Study" }.sumOf { it.amount.toIntOrNull()?:0 }
-    val spent=MoneyLedger.personalEntries(logs).filter { it.date==today && it.category=="Expense" }.sumOf { MoneyAmounts.value(it.amount) }
+    val spent=MoneyLedger.personalEntries(logs, MoneyCategory.sharedKeys()).filter { it.date==today && it.category=="Expense" }.sumOf { MoneyAmounts.value(it.amount) }
     val currentMonth = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
     val insightBounds = remember(insightPeriod, today, insightFrom, insightTo) {
         val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
@@ -1884,7 +1884,7 @@ private val chartPalette = listOf(Color(0xFF315CFF), Color(0xFF20B982), Color(0x
     val labels = days.map { dayLabelFormat.format(it) }
     val dates = days.map { dateFormat.format(it) }
     val studyValues = dates.map { date -> logs.filter { it.date == date && it.category == "Study" }.sumOf { it.amount.toIntOrNull() ?: 0 } }
-    val personal = remember(logs) { MoneyLedger.personalEntries(logs) }
+    val personal = remember(logs, MoneyCategory.sharedKeys()) { MoneyLedger.personalEntries(logs, MoneyCategory.sharedKeys()) }
     val expenseValues = dates.map { date -> personal.filter { it.date == date && it.category == "Expense" }.sumOf { MoneyAmounts.value(it.amount) }.coerceIn(0.0, Int.MAX_VALUE.toDouble()).toInt() }
     Card(onClick = onOpenInsights, colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -1912,7 +1912,7 @@ private val chartPalette = listOf(Color(0xFF315CFF), Color(0xFF20B982), Color(0x
 }
 @Composable
 private fun HomeProgressVisual(study: Int, water: Int, spent: Double, studyGoal: Int, waterGoal: Int, todayLogs: List<LogEntry>, allLogs: List<LogEntry>, onGoalsClick: () -> Unit, onMoneyClick: () -> Unit) {
-    val personal = remember(allLogs) { MoneyLedger.personalEntries(allLogs) }
+    val personal = remember(allLogs, MoneyCategory.sharedKeys()) { MoneyLedger.personalEntries(allLogs, MoneyCategory.sharedKeys()) }
     val personalToday = personal.filter { it.date == java.time.LocalDate.now().toString() }
     val totalIncome = personal.filter { it.category == "Income" }.sumOf { MoneyAmounts.value(it.amount) }
     val totalExpense = personal.filter { it.category == "Expense" }.sumOf { MoneyAmounts.value(it.amount) }
