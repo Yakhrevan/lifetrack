@@ -39,7 +39,12 @@ class MoneyCategoryInsightsTest {
         assertEquals(mapOf("Shared account" to 120.0, "Other" to 5.0), MoneyCategoryInsights.expenseBreakdown(current))
         assertEquals(90.0, MoneyCategoryInsights.summary(MoneyCategoryInsights.categoryEntries(current, "Shared account")).netExpense, 0.0)
         assertEquals(1, MoneyCategoryInsights.periodEntries(rows, "2026-12", "Last Month", today).size)
-        assertEquals(4, MoneyCategoryInsights.periodEntries(rows, "2026-12", "This Week", today).size)
+        // Monday 30 November through Sunday 6 December crosses a month boundary.
+        val week = MoneyCategoryInsights.periodEntries(rows, "2026-12", "This Week", today)
+        assertEquals(5, week.size)
+        assertTrue(week.any { it.date == "2026-11-30" && it.amount == "1000" })
+        assertFalse(week.any { it.date == "2026-10-20" })
+        assertEquals("2026-11-30 – 2026-12-06", MoneyCategoryInsights.periodLabel("2026-12", "This Week", today))
         assertEquals(6, MoneyCategoryInsights.periodEntries(rows, "2026-12", "Overall", today).size)
         assertEquals("All time", MoneyCategoryInsights.periodLabel("2026-12", "Overall", today))
     }

@@ -108,18 +108,19 @@ internal fun HomeScreen(
     val waterPct = if (effectiveWaterGoal > 0) (waterMl.toFloat() / effectiveWaterGoal).coerceIn(0f, 1f) else 0f
 
     val currentMonth = remember(clockRefresh) { SimpleDateFormat("yyyy-MM", Locale.US).format(Date()) }
-    val monthLogs = remember(logs, currentMonth) { logs.filter { it.date.startsWith(currentMonth) } }
+    val personalLogs = remember(logs) { MoneyLedger.personalEntries(logs) }
+    val monthLogs = remember(personalLogs, currentMonth) { personalLogs.filter { it.date.startsWith(currentMonth) } }
     val totalIncome  = remember(monthLogs) { monthLogs.filter { it.category == "Income" }.sumOf { MoneyAmounts.value(it.amount) } }
     val totalExpense = remember(monthLogs) { monthLogs.filter { it.category == "Expense" }.sumOf { MoneyAmounts.value(it.amount) } }
     val balance = totalIncome - totalExpense
     val yesterdayDate = remember(today) { java.time.LocalDate.parse(today).minusDays(1).toString() }
-    val todayExpenses = remember(logs, today) { logs.filter { it.category.equals("Expense", true) && it.date == today }.sumOf { MoneyAmounts.value(it.amount) } }
-    val yesterdayExpenses = remember(logs, yesterdayDate) { logs.filter { it.category.equals("Expense", true) && it.date == yesterdayDate }.sumOf { MoneyAmounts.value(it.amount) } }
-    val todayExpenseCount = remember(logs, today) { logs.count { it.category.equals("Expense", true) && it.date == today } }
-    val yesterdayExpenseCount = remember(logs, yesterdayDate) { logs.count { it.category.equals("Expense", true) && it.date == yesterdayDate } }
+    val todayExpenses = remember(personalLogs, today) { personalLogs.filter { it.category.equals("Expense", true) && it.date == today }.sumOf { MoneyAmounts.value(it.amount) } }
+    val yesterdayExpenses = remember(personalLogs, yesterdayDate) { personalLogs.filter { it.category.equals("Expense", true) && it.date == yesterdayDate }.sumOf { MoneyAmounts.value(it.amount) } }
+    val todayExpenseCount = remember(personalLogs, today) { personalLogs.count { it.category.equals("Expense", true) && it.date == today } }
+    val yesterdayExpenseCount = remember(personalLogs, yesterdayDate) { personalLogs.count { it.category.equals("Expense", true) && it.date == yesterdayDate } }
     val savedPct = if (totalIncome > 0) ((totalIncome - totalExpense) / totalIncome * 100).toFloat().coerceIn(0f, 100f) else 0f
-    val recentMoneyTransactions = remember(monthLogs) {
-        monthLogs.filter { it.category == "Income" || it.category == "Expense" }
+    val recentMoneyTransactions = remember(logs, currentMonth) {
+        MoneyLedger.cashEntries(logs).filter { it.date.startsWith(currentMonth) }
             .reversed()
             .take(3)
     }
@@ -1815,7 +1816,7 @@ private fun ExpandedMoneyOverviewCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Text("Net Balance", color = TextMuted, fontSize = 12.sp)
+                        Text("Personal net savings", color = TextMuted, fontSize = 12.sp)
                         Text(
                             "₹ ${String.format(Locale.US, "%,.2f", balance)}",
                             color = if (balance >= 0) TextWhite else RedExpense,

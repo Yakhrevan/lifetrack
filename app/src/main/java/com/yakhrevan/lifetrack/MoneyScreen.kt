@@ -91,6 +91,8 @@ fun MoneyScreen(
     var editingCategoryName by remember { mutableStateOf<String?>(null) }
     var selectedCategoryForDetail by remember { mutableStateOf<String?>(null) }
     var showTransactionHistory by remember { mutableStateOf(false) }
+    var showPeopleLedger by remember { mutableStateOf(false) }
+    val personalLogs = remember(logs) { MoneyLedger.personalEntries(logs) }
 
     // Filter states. Overview intentionally starts at Overall for every new screen session.
     val currentMonthKey = remember { SimpleDateFormat("yyyy-MM", Locale.US).format(Date()) }
@@ -116,6 +118,7 @@ fun MoneyScreen(
 
     // Handlers for transactions
     fun handleSave(entry: LogEntry) {
+        MoneyLedger.changeError(logs, entry)?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show(); return }
         onSaveTransaction(entry)
         showQuickAdd = false
         editingTransaction = null
@@ -123,6 +126,7 @@ fun MoneyScreen(
     }
 
     fun handleDelete(entry: LogEntry) {
+        MoneyLedger.deleteError(logs, entry)?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show(); return }
         onDeleteTransaction(entry)
         showQuickAdd = false
         editingTransaction = null
@@ -173,10 +177,11 @@ fun MoneyScreen(
                         quickAddType = it.category
                         showQuickAdd = true
                     },
-                    onSeeAllTransactions = { showTransactionHistory = true }
+                    onSeeAllTransactions = { showTransactionHistory = true },
+                    onOpenPeople = { showPeopleLedger = true }
                 )
                 1 -> MoneyAnalyticsTab(
-                    logs = logs,
+                    logs = personalLogs,
                     selectedMonth = selectedMonth,
                     analyticsType = analyticsTypeFilter,
                     onAnalyticsTypeChange = { analyticsTypeFilter = it },
@@ -185,7 +190,7 @@ fun MoneyScreen(
                     onSelectCategory = { selectedCategoryForDetail = it }
                 )
                 2 -> MoneyBudgetsTab(
-                    logs = logs,
+                    logs = personalLogs,
                     selectedMonth = selectedMonth,
                     refreshKey = budgetRefreshKey,
                     budgetsSubTab = budgetsSubTab,
@@ -213,7 +218,11 @@ fun MoneyScreen(
         // Sub-screen Overlays
 
         // 1. Quick Add / Edit Transaction Screen (Keypad, Category Grid, Payment method)
-        if (showQuickAdd || editingTransaction != null) {
+        if ((showQuickAdd || editingTransaction != null) && editingTransaction?.moneyKind?.isNotBlank() == true) {
+            MoneySettlementEditor(logs, editingTransaction, editingTransaction!!.moneyKind,
+                onDismiss = { showQuickAdd = false; editingTransaction = null; onResetQuickAddType() },
+                onSave = { handleSave(it) }, onDelete = { handleDelete(it) })
+        } else if (showQuickAdd || editingTransaction != null) {
             QuickAddTransactionOverlay(
                 initialType = editingTransaction?.category ?: quickAddType,
                 existingEntry = editingTransaction,
@@ -268,7 +277,9 @@ fun MoneyScreen(
         selectedCategoryForDetail?.takeUnless { showQuickAdd || editingTransaction != null }?.let { cat ->
             CategoryDetailOverlay(
                 categoryName = cat,
-                logs = MoneyCategoryInsights.periodEntries(logs, selectedMonth,
+                logs = MoneyCategoryInsights.periodEntries(MoneyLedger.cashEntries(logs), selectedMonth,
+                    if (selectedMainTab == 0) overviewPeriodFilter else "This Month"),
+                personalCategoryLogs = MoneyCategoryInsights.periodEntries(personalLogs, selectedMonth,
                     if (selectedMainTab == 0) overviewPeriodFilter else "This Month"),
                 periodLabel = MoneyCategoryInsights.periodLabel(selectedMonth,
                     if (selectedMainTab == 0) overviewPeriodFilter else "This Month"),
@@ -281,8 +292,10 @@ fun MoneyScreen(
             )
         }
 
+        if (showPeopleLedger) MoneyPeopleLedger(logs, { showPeopleLedger = false }, { handleSave(it) }, { handleDelete(it) })
+
         // 5. Transaction History Screen (Filters, Search, Sorting)
-        if (showTransactionHistory) {
+        if (showTransactionHistory && !showQuickAdd && editingTransaction == null) {
             TransactionHistoryOverlay(
                 logs = logs,
                 onDismiss = { showTransactionHistory = false },
@@ -625,7 +638,8 @@ private fun MoneyOverviewTab(
     onOpenCategories: () -> Unit,
     onSelectCategory: (String) -> Unit,
     onSelectTransaction: (LogEntry) -> Unit,
-    onSeeAllTransactions: () -> Unit
+    onSeeAllTransactions: () -> Unit,
+    onOpenPeople: () -> Unit
 ) {
     val today = remember { java.time.LocalDate.now() }
     val selectedYearMonth = remember(selectedMonth) {
@@ -637,17 +651,25 @@ private fun MoneyOverviewTab(
         MoneyCategoryInsights.periodEntries(logs, selectedMonth, periodFilter, today)
     }
 
-    val totalIncome = remember(activeLogs) {
-        activeLogs.filter { it.category == "Income" }.sumOf { MoneyAmounts.parse(it.amount) ?: 0.0 }
+    val personalActive = remember(logs, selectedMonth, periodFilter, today) {
+        MoneyCategoryInsights.periodEntries(MoneyLedger.personalEntries(logs), selectedMonth, periodFilter, today)
     }
-    val totalExpense = remember(activeLogs) {
-        activeLogs.filter { it.category == "Expense" }.sumOf { MoneyAmounts.parse(it.amount) ?: 0.0 }
+    val cashActive = remember(activeLogs) { MoneyLedger.cashEntries(activeLogs) }
+    val personalSummary = remember(personalActive) { MoneyCategoryInsights.summary(personalActive) }
+    val settlement = remember(logs) { MoneyLedger.snapshot(logs) }
+    var grossChart by remember { mutableStateOf(false) }
+    val totalIncome = remember(cashActive) {
+        cashActive.filter { it.category == "Income" }.sumOf { MoneyAmounts.parse(it.amount) ?: 0.0 }
+    }
+    val totalExpense = remember(cashActive) {
+        cashActive.filter { it.category == "Expense" }.sumOf { MoneyAmounts.parse(it.amount) ?: 0.0 }
     }
     val totalBalance = totalIncome - totalExpense
 
     // Category breakdown and recent rows are derived from the same eligible transactions.
-    val categoryBreakdown = remember(activeLogs) {
-        MoneyCategoryInsights.expenseBreakdown(activeLogs)
+    val chartLogs = if (grossChart) cashActive else personalActive
+    val categoryBreakdown = remember(chartLogs) {
+        MoneyCategoryInsights.expenseBreakdown(chartLogs)
     }
 
     val recentTransactions = remember(activeLogs) {
@@ -672,9 +694,24 @@ private fun MoneyOverviewTab(
             )
         }
 
+        item {
+            Surface(color = CardBg, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Personal accounting", color = TextWhite, fontWeight = FontWeight.Bold)
+                    Text("Earned income: " + moneyDisplay(personalSummary.income), color = EmeraldIncome)
+                    Text("Actual personal expenses: " + moneyDisplay(personalSummary.expense), color = CoralExpense)
+                    Text("To receive (all time): " + moneyDisplay(settlement.receivable / 100.0), color = GoldAccent)
+                    Text("To pay (all time): " + moneyDisplay(settlement.payable / 100.0), color = TextMuted)
+                    if (settlement.issues.isNotEmpty()) Text("Review settlement issues", color = GoldAccent)
+                    Button(onClick = onOpenPeople, modifier = Modifier.fillMaxWidth()) { Text("People & settlements") }
+                }
+            }
+        }
+
         // A monthly budget is only comparable with the selected calendar month's expenses.
         if (overallBudget > 0.0 && periodFilter == "This Month" && selectedYearMonth == java.time.YearMonth.now()) item {
-            val progress = (totalExpense / overallBudget).toFloat().coerceAtLeast(0f)
+            val budgetSpent = personalSummary.expense
+            val progress = (budgetSpent / overallBudget).toFloat().coerceAtLeast(0f)
             Surface(
                 modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenBudgets),
                 color = CardBg,
@@ -693,8 +730,8 @@ private fun MoneyOverviewTab(
                         trackColor = CardInner
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Spent ₹${String.format(Locale.US, "%,.0f", totalExpense)}", color = TextMuted, fontSize = 11.sp)
-                        Text(if (totalExpense <= overallBudget) "₹${String.format(Locale.US, "%,.0f", overallBudget - totalExpense)} left" else "₹${String.format(Locale.US, "%,.0f", totalExpense - overallBudget)} over budget", color = if (totalExpense <= overallBudget) EmeraldIncome else CoralExpense, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Spent ₹${String.format(Locale.US, "%,.0f", budgetSpent)}", color = TextMuted, fontSize = 11.sp)
+                        Text(if (budgetSpent <= overallBudget) "₹${String.format(Locale.US, "%,.0f", overallBudget - budgetSpent)} left" else "₹${String.format(Locale.US, "%,.0f", budgetSpent - overallBudget)} over budget", color = if (budgetSpent <= overallBudget) EmeraldIncome else CoralExpense, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -768,7 +805,7 @@ private fun MoneyOverviewTab(
         // 4. Income vs Expenses Grouped Bar Chart
         item {
             IncomeVsExpensesChartCard(
-                logs = activeLogs,
+                logs = cashActive,
                 totalIncome = totalIncome,
                 totalExpense = totalExpense
             )
@@ -776,9 +813,16 @@ private fun MoneyOverviewTab(
 
         // 5. Expense Breakdown Donut Chart
         item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = !grossChart, onClick = { grossChart = false }, label = { Text("Personal spending") })
+                FilterChip(selected = grossChart, onClick = { grossChart = true }, label = { Text("Cash paid out") })
+            }
+        }
+        item {
             ExpenseBreakdownDonutCard(
                 categoryBreakdown = categoryBreakdown,
-                activeLogs = activeLogs,
+                activeLogs = chartLogs,
+                chartLabel = if (grossChart) "Cash paid out" else "Actual personal spending",
                 periodLabel = MoneyCategoryInsights.periodLabel(selectedMonth, periodFilter, today),
                 onSelectCategory = onSelectCategory
             )
@@ -860,7 +904,7 @@ private fun TotalBalanceCard(
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = if (balance >= 0) "Available" else "Overspent",
+                            text = if (balance >= 0) "Net inflow" else "Net outflow",
                             color = if (balance >= 0) EmeraldIncome else CoralExpense,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -880,13 +924,13 @@ private fun TotalBalanceCard(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     BalanceMetricItem(
-                        label = "Income",
+                        label = "Cash in",
                         amount = "₹ ${String.format(Locale.US, "%,.0f", income)}",
                         color = EmeraldIncome,
                         icon = Icons.Default.ArrowDownward
                     )
                     BalanceMetricItem(
-                        label = "Expenses",
+                        label = "Cash out",
                         amount = "₹ ${String.format(Locale.US, "%,.0f", expense)}",
                         color = CoralExpense,
                         icon = Icons.Default.ArrowUpward
@@ -946,17 +990,17 @@ private fun IncomeVsExpensesChartCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Income vs Expenses", color = TextWhite, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text("Cash In vs Cash Out", color = TextWhite, fontSize = 15.sp, fontWeight = FontWeight.Bold)
 
                 // Legend
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Box(Modifier.size(8.dp).background(EmeraldIncome, CircleShape))
-                        Text("Income", color = TextMuted, fontSize = 10.sp)
+                        Text("Cash in", color = TextMuted, fontSize = 10.sp)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Box(Modifier.size(8.dp).background(CoralExpense, CircleShape))
-                        Text("Expenses", color = TextMuted, fontSize = 10.sp)
+                        Text("Cash out", color = TextMuted, fontSize = 10.sp)
                     }
                 }
             }
@@ -1059,6 +1103,7 @@ private fun IncomeVsExpensesChartCard(
 private fun ExpenseBreakdownDonutCard(
     categoryBreakdown: Map<String, Double>,
     activeLogs: List<LogEntry>,
+    chartLabel: String,
     periodLabel: String,
     onSelectCategory: (String) -> Unit
 ) {
@@ -1076,7 +1121,7 @@ private fun ExpenseBreakdownDonutCard(
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Expense Breakdown", color = TextWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            Text("$periodLabel · Gross expenses before income", color = TextMuted, fontSize = 12.sp)
+            Text("$periodLabel · $chartLabel", color = TextMuted, fontSize = 12.sp)
             if (categories.isEmpty() || total <= 0.0) {
                 Text("No expenses in this period.", color = TextMuted, fontSize = 13.sp)
             } else {
@@ -1127,15 +1172,15 @@ private fun ExpenseBreakdownDonutCard(
                             Icon(MoneyCategory.iconFor(cat), null, tint = tint, modifier = Modifier.size(22.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(cat, color = TextWhite, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                Text(String.format(Locale.US, "%.1f%% of gross expenses", pct), color = TextMuted, fontSize = 11.sp)
+                                Text(String.format(Locale.US, "%.1f%% of displayed spending", pct), color = TextMuted, fontSize = 11.sp)
                             }
                             Text(moneyDisplay(amount), color = TextWhite, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             Icon(Icons.Default.ChevronRight, "Open category", tint = TextMuted, modifier = Modifier.size(18.dp))
                         }
                         LinearProgressIndicator(progress = { (pct / 100).toFloat().coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape), color = tint, trackColor = CardBg)
-                        if (summary.income > 0.0) {
-                            Text("Income " + moneyDisplay(summary.income) + " · " + summary.netLabel + " " + moneyDisplay(kotlin.math.abs(summary.netExpense)),
+                        if (chartLabel == "Cash paid out" && summary.income > 0.0) {
+                            Text("Cash in " + moneyDisplay(summary.income) + " · " + summary.netLabel + " " + moneyDisplay(kotlin.math.abs(summary.netExpense)),
                                 color = if (summary.netExpense > 0.0) CoralExpense else EmeraldIncome, fontSize = 11.sp)
                         }
                     }
@@ -1187,7 +1232,8 @@ private fun RecentTransactionsSection(
             }
 
             transactions.forEach { entry ->
-                val isExpense = entry.category == "Expense"
+                val isTransfer = entry.moneyKind == MoneyLedger.TRANSFER
+                    val isExpense = entry.category == "Expense"
                 val catName = entry.moneyCategory.ifBlank { if (isExpense) "Food" else "Salary" }
                 val icon = MoneyCategory.iconFor(catName)
                 val color = MoneyCategory.colorFor(catName)
@@ -1215,14 +1261,14 @@ private fun RecentTransactionsSection(
                     // Title & Note/Payment
                     Column(Modifier.weight(1f)) {
                         Text(entry.title.ifBlank { catName }, color = TextWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        val subtitle = if (entry.note.isNotBlank()) "${entry.date} · ${entry.note}" else entry.date
+                        val subtitle = MoneyLedger.label(entry) + " · " + if (entry.note.isNotBlank()) "${entry.date} · ${entry.note}" else entry.date
                         Text(subtitle, color = TextMuted, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
 
                     // Amount with +/-
                     Text(
-                        "${if (isExpense) "-₹" else "+₹"}${entry.amount}",
-                        color = if (isExpense) CoralExpense else EmeraldIncome,
+                        "${if (isTransfer) "↔ ₹" else if (isExpense) "-₹" else "+₹"}${entry.amount}",
+                        color = if (isTransfer) TextMuted else if (isExpense) CoralExpense else EmeraldIncome,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -1380,7 +1426,7 @@ private fun MoneyFlowAnalyticsCard(
     analyticsType: String,
     onSelectCategory: (String) -> Unit
 ) {
-    val title = if (analyticsType == "Income") "Income Trend & Categories" else "Savings / Net Cash Flow"
+    val title = if (analyticsType == "Income") "Income Trend & Categories" else "Personal Net Savings"
     val days = remember(selectedMonth) {
         val parsed = runCatching { SimpleDateFormat("yyyy-MM", Locale.US).parse(selectedMonth) }.getOrNull() ?: Date()
         val cal = Calendar.getInstance().apply { time = parsed }
@@ -3116,7 +3162,7 @@ private fun QuickAddTransactionOverlay(
             Button(
                 onClick = {
                     val amountVal = amountString.toDoubleOrNull() ?: 0.0
-                    if (amountVal <= 0.0) {
+                    if (MoneyLedger.cents(amountString)?.let { it > 0L } != true) {
                         Toast.makeText(context, "Please enter an amount greater than 0", Toast.LENGTH_SHORT).show()
                         return@Button
                     }
@@ -3130,7 +3176,8 @@ private fun QuickAddTransactionOverlay(
                             amount = String.format(Locale.US, "%.2f", amountVal).trimEnd('0').trimEnd('.'),
                             date = selectedDate,
                             note = fullNote,
-                            moneyCategory = selectedCategory
+                            moneyCategory = selectedCategory,
+                            moneyKind = if (type == "Transfer") MoneyLedger.TRANSFER else ""
                         )
                         onSave(entry)
                     }
@@ -3142,7 +3189,7 @@ private fun QuickAddTransactionOverlay(
                     .height(50.dp)
             ) {
                 Text(
-                    if (existingEntry != null) "Update Transaction" else if (type == "Income") "Save Income" else "Save Expense",
+                    if (existingEntry != null) "Update Transaction" else if (type == "Transfer") "Save Transfer" else if (type == "Income") "Save Income" else "Save Expense",
                     color = Color.White,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold
@@ -3636,6 +3683,7 @@ private fun AddEditCategoryOverlay(
 private fun CategoryDetailOverlay(
     categoryName: String,
     logs: List<LogEntry>,
+    personalCategoryLogs: List<LogEntry>,
     periodLabel: String,
     onDismiss: () -> Unit,
     onEditTransaction: (LogEntry) -> Unit
@@ -3646,6 +3694,9 @@ private fun CategoryDetailOverlay(
         MoneyCategoryInsights.categoryEntries(logs, categoryName).sortedByDescending { it.date }
     }
     val summary = remember(categoryEntries) { MoneyCategoryInsights.summary(categoryEntries) }
+    val actualExpense = remember(personalCategoryLogs, categoryName) {
+        MoneyCategoryInsights.summary(MoneyCategoryInsights.categoryEntries(personalCategoryLogs, categoryName)).expense
+    }
     var filter by remember(categoryName, periodLabel) { mutableStateOf("All") }
     val visible = remember(categoryEntries, filter) {
         if (filter == "All") categoryEntries else categoryEntries.filter { it.category == filter }
@@ -3675,9 +3726,9 @@ private fun CategoryDetailOverlay(
                 Surface(color = CardBg, shape = RoundedCornerShape(20.dp), border = BorderStroke(1.dp, CardBorder),
                     modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(summary.netLabel, color = TextMuted, fontSize = 13.sp)
-                        Text(moneyDisplay(kotlin.math.abs(summary.netExpense)), color = netColor, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
-                        Text("Expenses minus income · ${categoryEntries.size} transactions", color = TextMuted, fontSize = 11.sp)
+                        Text(if (categoryEntries.any { it.moneyKind.isNotBlank() }) "Net cash outflow" else summary.netLabel, color = TextMuted, fontSize = 13.sp)
+                        Text(moneyDisplay(if (categoryEntries.any { it.moneyKind.isNotBlank() }) summary.netExpense else kotlin.math.abs(summary.netExpense)), color = netColor, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("Cash out minus cash in · ${categoryEntries.size} transactions", color = TextMuted, fontSize = 11.sp)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Column(Modifier.weight(1f).background(CardInner, RoundedCornerShape(12.dp)).padding(12.dp)) {
                                 Text("Expenses", color = TextMuted, fontSize = 12.sp)
@@ -3688,6 +3739,7 @@ private fun CategoryDetailOverlay(
                                 Text(moneyDisplay(summary.income), color = EmeraldIncome, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                             }
                         }
+                        Text("Actual personal expense: " + moneyDisplay(actualExpense), color = CyanBrand, fontSize = 13.sp)
                         val gross = summary.income + summary.expense
                         if (gross > 0.0) Row(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape)) {
                             if (summary.expense > 0.0) Box(Modifier.weight((summary.expense / gross).toFloat()).fillMaxHeight().background(CoralExpense))
@@ -3724,7 +3776,7 @@ private fun CategoryDetailOverlay(
                         tint = if (isIncome) EmeraldIncome else CoralExpense, modifier = Modifier.size(22.dp))
                     Column(Modifier.weight(1f)) {
                         Text(entry.title.ifBlank { categoryName }, color = TextWhite, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Text("${entry.category} · ${entry.date}", color = TextMuted, fontSize = 11.sp)
+                        Text("${MoneyLedger.label(entry)} · ${entry.date}", color = TextMuted, fontSize = 11.sp)
                         if (entry.note.isNotBlank()) Text(entry.note, color = TextMuted, fontSize = 11.sp)
                     }
                     Text(if (amount == null) "Invalid amount" else (if (isIncome) "+" else "−") + moneyDisplay(amount),
@@ -3753,7 +3805,7 @@ private fun TransactionHistoryOverlay(
     val filteredList = remember(logs, searchQuery, typeFilter, paymentMethodFilter) {
         logs.filter { entry ->
             (entry.category == "Expense" || entry.category == "Income") &&
-            (typeFilter == "All" || entry.category == typeFilter) &&
+            (typeFilter == "All" || (entry.moneyKind != MoneyLedger.TRANSFER && entry.category == typeFilter)) &&
             (paymentMethodFilter == "All" || entry.note.contains(paymentMethodFilter, ignoreCase = true)) &&
             (searchQuery.isBlank() ||
                 entry.title.contains(searchQuery, ignoreCase = true) ||
@@ -3873,6 +3925,7 @@ private fun TransactionHistoryOverlay(
                 contentPadding = PaddingValues(bottom = 20.dp)
             ) {
                 items(filteredList) { entry ->
+                    val isTransfer = entry.moneyKind == MoneyLedger.TRANSFER
                     val isExpense = entry.category == "Expense"
                     val catName = entry.moneyCategory.ifBlank { if (isExpense) "Food" else "Salary" }
                     val icon = MoneyCategory.iconFor(catName)
@@ -3899,12 +3952,12 @@ private fun TransactionHistoryOverlay(
 
                         Column(Modifier.weight(1f)) {
                             Text(entry.title.ifBlank { catName }, color = TextWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            Text("${entry.date} · ${entry.note}", color = TextMuted, fontSize = 9.sp)
+                            Text("${MoneyLedger.label(entry)} · ${entry.date} · ${entry.note}", color = TextMuted, fontSize = 9.sp)
                         }
 
                         Text(
-                            "${if (isExpense) "-₹" else "+₹"}${entry.amount}",
-                            color = if (isExpense) CoralExpense else EmeraldIncome,
+                            "${if (isTransfer) "↔ ₹" else if (isExpense) "-₹" else "+₹"}${entry.amount}",
+                            color = if (isTransfer) TextMuted else if (isExpense) CoralExpense else EmeraldIncome,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold
                         )

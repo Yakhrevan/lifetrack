@@ -15,5 +15,10 @@ data class LogEntry(
     val date: String,
     val note: String,
     val id: String = UUID.randomUUID().toString(),
-    val moneyCategory: String = "Other"
+    val moneyCategory: String = "Other",
+    val moneyKind: String = "",
+    val moneyPerson: String = "",
+    val moneyOwnShare: String = "",
+    val moneyLinkId: String = "",
+    val moneyDueDate: String = ""
 )

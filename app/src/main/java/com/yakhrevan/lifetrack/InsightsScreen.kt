@@ -122,7 +122,7 @@ fun InsightsScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     // Reload persisted tracker entries whenever this screen resumes, not only when the parent recomposes.
-    val sourceLogs = remember(context, logs, analyticsRefresh) { LifeTrackRepository(context).loadEntries() }
+    val sourceLogs = remember(context, logs, analyticsRefresh) { MoneyLedger.personalEntries(LifeTrackRepository(context).loadEntries()) }
     var selectedCategory by remember { mutableStateOf(InsightCategory.ALL) }
     var selectedPeriod by remember { mutableStateOf(InsightPeriod.THIS_WEEK) }
     var showPeriodSelector by remember { mutableStateOf(false) }
@@ -2437,7 +2437,7 @@ private fun MoneyInsightsSummarySection(
         else ""
     }
     val monthLogs = remember(context, currentMonthKey, refreshKey) {
-        if (currentMonthKey.isBlank()) emptyList() else LifeTrackRepository(context).loadEntries().filter { it.date.startsWith(currentMonthKey) }
+        if (currentMonthKey.isBlank()) emptyList() else MoneyLedger.personalEntries(LifeTrackRepository(context).loadEntries()).filter { it.date.startsWith(currentMonthKey) }
     }
     val monthExpenses = monthLogs.filter { it.category == "Expense" }.sumOf { MoneyAmounts.value(it.amount) }
     val monthIncome = monthLogs.filter { it.category == "Income" }.sumOf { MoneyAmounts.value(it.amount) }
