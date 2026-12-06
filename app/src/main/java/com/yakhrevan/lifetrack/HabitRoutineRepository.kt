@@ -130,6 +130,7 @@ object HabitRoutineRepository {
      * Removes only records created by the old bundled 70-day sample seeder.
      * User-created habits, routines, and history are preserved.
      */
+    @Synchronized
     fun removeLegacyDemoRecords(context: Context) {
         val demoHabitNames = setOf(
             "Drink enough water", "Read 10 pages", "Study / deep work", "Morning stretch",
@@ -188,6 +189,7 @@ object HabitRoutineRepository {
         return getHabits(context, includeArchived = true).find { it.id == id }
     }
 
+    @Synchronized
     fun saveHabit(context: Context, habit: Habit) {
         val current = getHabits(context, includeArchived = true).toMutableList()
         val index = current.indexOfFirst { it.id == habit.id }
@@ -200,6 +202,7 @@ object HabitRoutineRepository {
         HabitRoutineNotificationScheduler.reconcileHabitReminders(context, habit)
     }
 
+    @Synchronized
     fun duplicateHabit(context: Context, id: String): Habit? {
         val existing = getHabitById(context, id) ?: return null
         val duplicated = existing.copy(
@@ -211,6 +214,7 @@ object HabitRoutineRepository {
         return duplicated
     }
 
+    @Synchronized
     fun togglePauseHabit(context: Context, id: String): Boolean {
         val habit = getHabitById(context, id) ?: return false
         val updated = habit.copy(isPaused = !habit.isPaused)
@@ -218,6 +222,7 @@ object HabitRoutineRepository {
         return updated.isPaused
     }
 
+    @Synchronized
     fun toggleArchiveHabit(context: Context, id: String): Boolean {
         val habit = getHabitById(context, id) ?: return false
         val updated = habit.copy(isArchived = !habit.isArchived)
@@ -225,6 +230,7 @@ object HabitRoutineRepository {
         return updated.isArchived
     }
 
+    @Synchronized
     fun deleteHabit(context: Context, id: String) {
         val habit = getHabitById(context, id)
         val current = getHabits(context, includeArchived = true).filterNot { it.id == id }
@@ -251,6 +257,7 @@ object HabitRoutineRepository {
         return getCompletions(context).find { it.habitId == habitId && it.date == date }
     }
 
+    @Synchronized
     fun saveCompletion(context: Context, completion: HabitCompletion) {
         val current = getCompletions(context).toMutableList()
         val index = current.indexOfFirst { it.habitId == completion.habitId && it.date == completion.date }
@@ -262,6 +269,7 @@ object HabitRoutineRepository {
         prefs(context).edit().putString(KEY_COMPLETIONS, encodeCompletions(current)).apply()
     }
 
+    @Synchronized
     fun recordProgress(
         context: Context,
         habitId: String,
@@ -282,6 +290,7 @@ object HabitRoutineRepository {
         saveCompletion(context, completion)
     }
 
+    @Synchronized
     fun markHabitComplete(context: Context, habitId: String, date: String) {
         val habit = getHabitById(context, habitId)
         val targetAmount = habit?.targetAmount ?: 1.0
@@ -296,6 +305,7 @@ object HabitRoutineRepository {
         LifeTrackWidgetUpdater.updateAll(context)
     }
 
+    @Synchronized
     fun markHabitSkipped(context: Context, habitId: String, date: String) {
         val completion = HabitCompletion(
             habitId = habitId,
@@ -307,6 +317,7 @@ object HabitRoutineRepository {
         saveCompletion(context, completion)
     }
 
+    @Synchronized
     fun undoHabitCompletion(context: Context, habitId: String, date: String) {
         val current = getCompletions(context).filterNot { it.habitId == habitId && it.date == date }
         prefs(context).edit().putString(KEY_COMPLETIONS, encodeCompletions(current)).apply()
@@ -333,6 +344,7 @@ object HabitRoutineRepository {
         return getRoutines(context, includeArchived = true).find { it.id == id }
     }
 
+    @Synchronized
     fun saveRoutine(context: Context, routine: Routine) {
         val current = getRoutines(context, includeArchived = true).toMutableList()
         val index = current.indexOfFirst { it.id == routine.id }
@@ -345,6 +357,7 @@ object HabitRoutineRepository {
         HabitRoutineNotificationScheduler.reconcileRoutineReminders(context, routine)
     }
 
+    @Synchronized
     fun duplicateRoutine(context: Context, id: String): Routine? {
         val existing = getRoutineById(context, id) ?: return null
         val newRoutineId = UUID.randomUUID().toString()
@@ -361,6 +374,7 @@ object HabitRoutineRepository {
         return duplicated
     }
 
+    @Synchronized
     fun togglePauseRoutine(context: Context, id: String): Boolean {
         val routine = getRoutineById(context, id) ?: return false
         val updated = routine.copy(isPaused = !routine.isPaused)
@@ -368,6 +382,7 @@ object HabitRoutineRepository {
         return updated.isPaused
     }
 
+    @Synchronized
     fun toggleArchiveRoutine(context: Context, id: String): Boolean {
         val routine = getRoutineById(context, id) ?: return false
         val updated = routine.copy(isArchived = !routine.isArchived)
@@ -375,6 +390,7 @@ object HabitRoutineRepository {
         return updated.isArchived
     }
 
+    @Synchronized
     fun deleteRoutine(context: Context, id: String) {
         val routine = getRoutineById(context, id)
         val current = getRoutines(context, includeArchived = true).filterNot { it.id == id }
@@ -393,6 +409,7 @@ object HabitRoutineRepository {
         return decodeSessions(raw)
     }
 
+    @Synchronized
     fun recordRoutineSession(context: Context, session: RoutineSession) {
         val current = getRoutineSessions(context).toMutableList()
         current.add(0, session) // newest first
@@ -411,6 +428,7 @@ object HabitRoutineRepository {
      * Update the canonical routine session for a date. Calendar checkboxes must
      * not store completion only in a temporary display model.
      */
+    @Synchronized
     fun setRoutineCompletion(context: Context, routineId: String, date: String, completed: Boolean) {
         val routine = getRoutineById(context, routineId) ?: return
         val sessions = getRoutineSessions(context).toMutableList()
@@ -451,6 +469,7 @@ object HabitRoutineRepository {
         return if (raw.isNullOrBlank()) emptyList() else decodeCategories(raw)
     }
 
+    @Synchronized
     fun saveCategory(context: Context, category: UserCategory) {
         val current = getCategories(context).toMutableList()
         val index = current.indexOfFirst { it.id == category.id || it.name.equals(category.name, ignoreCase = true) }
@@ -462,6 +481,7 @@ object HabitRoutineRepository {
         prefs(context).edit().putString(KEY_CATEGORIES, encodeCategories(current)).apply()
     }
 
+    @Synchronized
     fun deleteCategory(context: Context, id: String) {
         val current = getCategories(context).filterNot { it.id == id }
         prefs(context).edit().putString(KEY_CATEGORIES, encodeCategories(current)).apply()

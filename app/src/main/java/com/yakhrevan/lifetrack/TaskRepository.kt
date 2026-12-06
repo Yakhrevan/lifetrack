@@ -85,6 +85,7 @@ object TaskRepository {
         return getTasks(context, includeArchived = true).find { it.id == id }
     }
 
+    @Synchronized
     fun saveTask(context: Context, task: TaskItem) {
         val current = getTasks(context, includeArchived = true).toMutableList()
         val index = current.indexOfFirst { it.id == task.id }
@@ -98,6 +99,7 @@ object TaskRepository {
         LifeTrackWidgetUpdater.updateAll(context)
     }
 
+    @Synchronized
     fun toggleTaskCompletion(context: Context, id: String): Boolean {
         val task = getTaskById(context, id) ?: return false
         // For repeated tasks, yesterday's completion must not complete today's occurrence.
@@ -115,6 +117,7 @@ object TaskRepository {
         return newStatus
     }
 
+    @Synchronized
     fun toggleSubtaskCompletion(context: Context, taskId: String, subtaskId: String): Boolean {
         val task = getTaskById(context, taskId) ?: return false
         val updatedSubtasks = task.subtasks.map { sub ->
@@ -124,6 +127,7 @@ object TaskRepository {
         return true
     }
 
+    @Synchronized
     fun addSubtask(context: Context, taskId: String, title: String) {
         if (title.isBlank()) return
         val task = getTaskById(context, taskId) ?: return
@@ -131,6 +135,7 @@ object TaskRepository {
         saveTask(context, task.copy(subtasks = updatedSubtasks))
     }
 
+    @Synchronized
     fun duplicateTask(context: Context, id: String): TaskItem? {
         val existing = getTaskById(context, id) ?: return null
         val duplicated = existing.copy(
@@ -146,6 +151,7 @@ object TaskRepository {
         return duplicated
     }
 
+    @Synchronized
     fun toggleArchiveTask(context: Context, id: String): Boolean {
         val task = getTaskById(context, id) ?: return false
         val updated = task.copy(isArchived = !task.isArchived)
@@ -153,6 +159,7 @@ object TaskRepository {
         return updated.isArchived
     }
 
+    @Synchronized
     fun deleteTask(context: Context, id: String) {
         val task = getTaskById(context, id)
         val current = getTasks(context, includeArchived = true).filterNot { it.id == id }
@@ -207,6 +214,7 @@ object TaskRepository {
         return if (raw.isNullOrBlank()) emptyList() else decodeCategories(raw)
     }
 
+    @Synchronized
     fun saveCategory(context: Context, category: TaskCategory) {
         val current = getCategories(context).toMutableList()
         val index = current.indexOfFirst { it.id == category.id || it.name.equals(category.name, ignoreCase = true) }
@@ -218,6 +226,7 @@ object TaskRepository {
         prefs(context).edit().putString(KEY_CATEGORIES, encodeCategories(current)).apply()
     }
 
+    @Synchronized
     fun deleteCategory(context: Context, id: String) {
         val current = getCategories(context).filterNot { it.id == id }
         prefs(context).edit().putString(KEY_CATEGORIES, encodeCategories(current)).apply()

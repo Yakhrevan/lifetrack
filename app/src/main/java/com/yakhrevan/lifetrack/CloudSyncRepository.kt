@@ -262,6 +262,7 @@ object CloudSyncRepository {
     }
 
     // --- Real Point-in-time Snapshot Backup ---
+    @Synchronized
     fun performBackup(context: Context): Result<BackupSnapshot> {
         return runCatching {
             val repository = LifeTrackRepository(context)
@@ -355,9 +356,33 @@ object CloudSyncRepository {
             }
             arr.put(obj)
         }
-        getSnapshotPrefs(context).edit().putString("snapshots_json", arr.toString()).apply()
+        check(getSnapshotPrefs(context).edit().putString("snapshots_json", arr.toString()).commit())
+        // Keep only indexed snapshots. Delete verified app-owned files after index commit.
+        val keep = trimmed.map { it.filePath }.toSet()
+        val directory = File(context.filesDir, "backups").canonicalFile
+        current.drop(10).filter { it.filePath !in keep }.forEach { old ->
+            runCatching {
+                val file = File(old.filePath).canonicalFile
+                if (file.parentFile == directory && file.name == "lifetrack_backup_${old.id}.json") file.delete()
+            }
+        }
+        // Recover space from already-orphaned old snapshots only when ten indexed
+        // local backups exist. Never delete arbitrary exports or newer failed backups.
+        val retained = trimmed.map { File(it.filePath).canonicalFile }
+        if (retained.size == 10 && retained.all { it.parentFile == directory && it.isFile }) {
+            val cutoff = retained.minOf { it.lastModified() }
+            val ownedName = Regex("lifetrack_backup_[0-9a-fA-F-]{36}\\.json")
+            directory.listFiles()?.filter { it.isFile && ownedName.matches(it.name) && it.lastModified() < cutoff }
+                ?.forEach { candidate ->
+                    runCatching {
+                        val canonical = candidate.canonicalFile
+                        if (canonical.parentFile == directory && canonical !in retained) canonical.delete()
+                    }
+                }
+        }
     }
 
+    @Synchronized
     fun restoreFromSnapshot(context: Context, snapshot: BackupSnapshot): Result<Unit> {
         return runCatching {
             val file = File(snapshot.filePath)
@@ -370,6 +395,7 @@ object CloudSyncRepository {
         }
     }
 
+    @Synchronized
     fun deleteCloudData(context: Context): Result<Unit> {
         return runCatching {
             // Delete local snapshots

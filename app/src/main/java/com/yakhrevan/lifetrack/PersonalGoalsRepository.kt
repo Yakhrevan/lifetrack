@@ -75,6 +75,7 @@ object PersonalGoalsRepository {
         }.getOrDefault(emptyList())
     }
 
+    @Synchronized
     fun saveGoal(context: Context, goal: PersonalGoal) {
         val current = getGoals(context).toMutableList()
         val index = current.indexOfFirst { it.id == goal.id }
@@ -86,11 +87,13 @@ object PersonalGoalsRepository {
         persistGoals(context, current)
     }
 
+    @Synchronized
     fun deleteGoal(context: Context, goalId: String) {
         val current = getGoals(context).filterNot { it.id == goalId }
         persistGoals(context, current)
     }
 
+    @Synchronized
     fun updateProgress(context: Context, goalId: String, newProgress: Double) {
         val current = getGoals(context).toMutableList()
         val index = current.indexOfFirst { it.id == goalId }
@@ -103,6 +106,7 @@ object PersonalGoalsRepository {
         }
     }
 
+    @Synchronized
     fun incrementProgress(context: Context, goalId: String, delta: Double = 1.0) {
         val current = getGoals(context).toMutableList()
         val index = current.indexOfFirst { it.id == goalId }
@@ -115,6 +119,7 @@ object PersonalGoalsRepository {
         }
     }
 
+    @Synchronized
     fun toggleCompleted(context: Context, goalId: String) {
         val current = getGoals(context).toMutableList()
         val index = current.indexOfFirst { it.id == goalId }

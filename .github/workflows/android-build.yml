@@ -71,7 +71,7 @@ jobs:
           arch: x86_64
           profile: pixel_3a
           disable-animations: true
-          script: gradle assembleDebug connectedDebugAndroidTest && bash scripts/profile-emulator.sh
+          script: bash scripts/run-android-uat.sh
       - name: Upload Android device test reports
         if: always()
         uses: actions/upload-artifact@v4

@@ -24,6 +24,8 @@ internal object MoneyLedger {
     fun label(e: LogEntry) = e.moneyKind.ifBlank { e.category }
     fun isMoney(e: LogEntry) = e.category == "Income" || e.category == "Expense"
     fun personKey(value: String) = value.trim().lowercase(Locale.ROOT)
+    fun legacyPersonId(value: String): String = java.util.UUID.nameUUIDFromBytes(("legacy-person:" + personKey(value)).toByteArray(Charsets.UTF_8)).toString()
+    fun personId(entry: LogEntry): String = entry.moneyPersonId.ifBlank { legacyPersonId(entry.moneyPerson) }
     fun cents(raw: String): Long? = try {
         val value = BigDecimal(raw.trim())
         if (value < BigDecimal.ZERO || value > BigDecimal("1000000000")) null
@@ -35,7 +37,7 @@ internal object MoneyLedger {
     private fun date(raw: String) = runCatching { LocalDate.parse(raw) }.getOrNull()
 
     data class Claim(val id: String, val person: String, val kind: String, val date: String, val due: String,
-        val original: Long, val remaining: Long)
+        val original: Long, val remaining: Long, val personId: String)
     data class Snapshot(val claims: List<Claim>, val issues: List<String>) {
         val receivable get() = claims.filter { it.kind != BORROWED }.sumOf { it.remaining }
         val payable get() = claims.filter { it.kind == BORROWED }.sumOf { it.remaining }
@@ -74,9 +76,14 @@ internal object MoneyLedger {
                 }
                 RECEIVED, REPAID -> {
                     var remaining = value
-                    open.filter { personKey(it.row.moneyPerson) == personKey(e.moneyPerson) &&
+                    val eligible = open.filter { personId(it.row) == personId(e) &&
                         (if (e.moneyKind == RECEIVED) it.row.moneyKind != BORROWED else it.row.moneyKind == BORROWED) &&
-                        it.row.date <= e.date }.forEach { c ->
+                        it.row.date <= e.date }
+                    if (eligible.sumOf { it.remaining } < value) {
+                        issues += e.id + ": Repayment exceeds outstanding principal on this date"
+                        return@forEach
+                    }
+                    eligible.forEach { c ->
                         val applied = minOf(remaining, c.remaining)
                         c.remaining -= applied
                         remaining -= applied
@@ -93,7 +100,7 @@ internal object MoneyLedger {
                 }
             }
         }
-        return Snapshot(open.map { Claim(it.row.id, it.row.moneyPerson.trim(), it.row.moneyKind, it.row.date, it.row.moneyDueDate, it.original, it.remaining) }, issues)
+        return Snapshot(open.map { Claim(it.row.id, it.row.moneyPerson.trim(), it.row.moneyKind, it.row.date, it.row.moneyDueDate, it.original, it.remaining, personId(it.row)) }, issues)
     }
 
     fun changeError(logs: List<LogEntry>, candidate: LogEntry): String? {
@@ -126,7 +133,7 @@ internal object MoneyLedger {
             }
             if (e.moneyKind == SPLIT) {
                 val share = own(e) ?: 0L
-                if (share > 0) return@mapNotNull e.copy(amount = rupees(share), moneyKind = "", moneyPerson = "", moneyOwnShare = "", moneyLinkId = "", moneyDueDate = "")
+                if (share > 0) return@mapNotNull e.copy(amount = rupees(share), moneyKind = "", moneyPerson = "", moneyOwnShare = "", moneyLinkId = "", moneyDueDate = "", moneyPersonId = "")
             }
             null
         }

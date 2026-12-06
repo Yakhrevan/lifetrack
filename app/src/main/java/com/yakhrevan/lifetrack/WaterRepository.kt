@@ -139,7 +139,6 @@ data class WaterAnalyticsData(
 
 object WaterRepository {
     private const val PREFS = "lifetrack_water_v2"
-    private const val KEY_ENTRIES = "water_entries_list"
     private const val KEY_SETTINGS = "water_settings_json"
 
     private val timeFormatter = DateTimeFormatter.ofPattern("hh:mm a", Locale.US)
@@ -148,85 +147,24 @@ object WaterRepository {
     // Entries CRUD with Canonical Synchronization
     // ------------------------------------------
 
-    /**
-     * Loads water entries, seamlessly integrating records from LifeTrackRepository
-     * so that entries logged from anywhere (Home, Voice Assistant, Quick Add)
-     * are never missed or duplicated.
-     */
-    fun loadEntries(context: Context, canonicalLogs: List<LogEntry>? = null): List<WaterEntry> {
-        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val jsonStr = prefs.getString(KEY_ENTRIES, null)
-        val list = mutableListOf<WaterEntry>()
+    /** Hydration is projected exclusively from the canonical repository. */
+    fun loadEntries(context: Context, canonicalLogs: List<LogEntry>? = null): List<WaterEntry> =
+        LifeTrackRepository(context).loadEntries().filter { it.category.equals("Water", true) }.mapNotNull { row ->
+            val amount = row.amount.toIntOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
+            val timestamp = row.waterTimestamp.takeIf { it > 0 } ?: runCatching {
+                LocalDate.parse(row.date).atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            }.getOrDefault(0L)
+            WaterEntry(row.id, amount, DrinkType.fromString(row.title), timestamp, row.date,
+                row.waterTime.ifBlank { "12:00 PM" }, row.note)
+        }.sortedByDescending { it.timestamp }
 
-        if (!jsonStr.isNullOrBlank()) {
-            runCatching {
-                val arr = JSONArray(jsonStr)
-                for (i in 0 until arr.length()) {
-                    val obj = arr.getJSONObject(i)
-                    list.add(
-                        WaterEntry(
-                            id = obj.optString("id", UUID.randomUUID().toString()),
-                            amountMl = obj.optInt("amountMl", 250),
-                            drinkType = DrinkType.fromString(obj.optString("drinkType", "WATER")),
-                            timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
-                            date = obj.optString("date", LocalDate.now().toString()),
-                            time = obj.optString("time", "12:00 PM"),
-                            note = obj.optString("note", "")
-                        )
-                    )
-                }
-            }
-        }
-
-        // Merge any Water entries from canonical LogEntry list that aren't in WaterEntry list
-        val logs = canonicalLogs ?: runCatching { LifeTrackRepository(context).loadEntries() }.getOrDefault(emptyList())
-        val existingIds = list.map { it.id }.toSet()
-        val missingFromWater = logs.filter { it.category.equals("Water", ignoreCase = true) && !existingIds.contains(it.id) }
-
-        if (missingFromWater.isNotEmpty()) {
-            missingFromWater.forEach { logEntry ->
-                val amt = logEntry.amount.trim().toIntOrNull() ?: 250
-                val dType = DrinkType.fromString(logEntry.title)
-                list.add(
-                    WaterEntry(
-                        id = logEntry.id,
-                        amountMl = amt,
-                        drinkType = dType,
-                        timestamp = System.currentTimeMillis(),
-                        date = logEntry.date,
-                        time = "12:00 PM",
-                        note = logEntry.note
-                    )
-                )
-            }
-            // Save synchronized state back
-            saveRawEntries(context, list)
-        }
-
-        return list.sortedByDescending { it.timestamp }
-    }
-
-    private fun saveRawEntries(context: Context, entries: List<WaterEntry>) {
-        val arr = JSONArray()
-        entries.forEach { e ->
-            val obj = JSONObject().apply {
-                put("id", e.id)
-                put("amountMl", e.amountMl)
-                put("drinkType", e.drinkType.name)
-                put("timestamp", e.timestamp)
-                put("date", e.date)
-                put("time", e.time)
-                put("note", e.note)
-            }
-            arr.put(obj)
-        }
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(KEY_ENTRIES, arr.toString())
-            .apply()
-    }
+    private fun WaterEntry.toLog() = LogEntry("Water", drinkType.label, amountMl.toString(),
+        date, note, id, waterTime = time, waterTimestamp = timestamp)
 
     fun saveEntries(context: Context, entries: List<WaterEntry>) {
-        saveRawEntries(context, entries)
+        LifeTrackRepository(context).mutateEntries { current ->
+            current.filterNot { it.category.equals("Water", true) } + entries.map { it.toLog() }
+        }
     }
 
     fun addEntry(
@@ -237,90 +175,28 @@ object WaterRepository {
         time: String? = null,
         note: String = ""
     ): WaterEntry {
-        val formattedTime = time ?: LocalTime.now().format(timeFormatter)
-        val entry = WaterEntry(
-            id = UUID.randomUUID().toString(),
-            amountMl = amountMl.coerceIn(10, 5000),
-            drinkType = drinkType,
-            timestamp = System.currentTimeMillis(),
-            date = date,
-            time = formattedTime,
-            note = note
-        )
-
-        // 1. Save to WaterRepository
-        val current = loadEntries(context)
-        saveRawEntries(context, listOf(entry) + current)
-
-        // 2. Synchronize to LifeTrack canonical repository with matching ID
-        syncToCanonicalLog(context, entry)
-
-        // 3. Clear snooze on logging since user just logged water
+        val entry = WaterEntry(amountMl = amountMl.coerceIn(10, 5000), drinkType = drinkType,
+            timestamp = System.currentTimeMillis(), date = date,
+            time = time ?: LocalTime.now().format(timeFormatter), note = note)
+        LifeTrackRepository(context).upsert(entry.toLog())
         val settings = loadSettings(context)
-        if (settings.snoozeUntilMs > System.currentTimeMillis()) {
-            saveSettings(context, settings.copy(snoozeUntilMs = 0L))
-        }
-
+        if (settings.snoozeUntilMs > System.currentTimeMillis()) saveSettings(context, settings.copy(snoozeUntilMs = 0L))
         LifeTrackWidgetUpdater.updateAll(context)
-
         return entry
     }
 
     fun updateEntry(context: Context, updated: WaterEntry) {
-        val current = loadEntries(context)
-        val list = current.map { if (it.id == updated.id) updated else it }
-        saveRawEntries(context, list)
-        updateCanonicalLog(context, updated)
+        LifeTrackRepository(context).mutateEntries { current ->
+            current.map { if (it.id == updated.id && it.category.equals("Water", true)) updated.toLog() else it }
+        }
+        LifeTrackWidgetUpdater.updateAll(context)
     }
 
     fun deleteEntry(context: Context, entryId: String) {
-        val current = loadEntries(context)
-        val list = current.filterNot { it.id == entryId }
-        saveRawEntries(context, list)
-        deleteFromCanonicalLog(context, entryId)
-    }
-
-    // Canonical LifeTrackRepository Synchronizers
-    private fun syncToCanonicalLog(context: Context, entry: WaterEntry) {
-        runCatching {
-            val repo = LifeTrackRepository(context)
-            val logs = repo.loadEntries()
-            val logEntry = LogEntry(
-                category = "Water",
-                title = entry.drinkType.label,
-                amount = entry.amountMl.toString(),
-                date = entry.date,
-                note = entry.note,
-                id = entry.id
-            )
-            repo.saveEntries(listOf(logEntry) + logs.filterNot { it.id == entry.id })
+        LifeTrackRepository(context).mutateEntries { current ->
+            current.filterNot { it.id == entryId && it.category.equals("Water", true) }
         }
-    }
-
-    private fun updateCanonicalLog(context: Context, entry: WaterEntry) {
-        runCatching {
-            val repo = LifeTrackRepository(context)
-            val logs = repo.loadEntries()
-            val updated = logs.map {
-                if (it.id == entry.id) {
-                    it.copy(
-                        title = entry.drinkType.label,
-                        amount = entry.amountMl.toString(),
-                        date = entry.date,
-                        note = entry.note
-                    )
-                } else it
-            }
-            repo.saveEntries(updated)
-        }
-    }
-
-    private fun deleteFromCanonicalLog(context: Context, entryId: String) {
-        runCatching {
-            val repo = LifeTrackRepository(context)
-            val logs = repo.loadEntries()
-            repo.saveEntries(logs.filterNot { it.id == entryId })
-        }
+        LifeTrackWidgetUpdater.updateAll(context)
     }
 
     // ------------------------------------------
@@ -511,6 +387,7 @@ object WaterRepository {
         logs: List<LogEntry>,
         targetMl: Int
     ): WaterAnalyticsData {
+        val canonical = entries.distinctBy { it.id }.map { it.toLog() }
         val today = LocalDate.now().toString()
         val todayEntries = entries.filter { it.date == today }
 
@@ -519,10 +396,10 @@ object WaterRepository {
         val todayPlain = todayEntries.filter { it.drinkType.isPlainWater }.sumOf { it.amountMl }
 
         // Streak calculation
-        val streak = WaterTotals.streak(logs, today, targetMl)
+        val streak = WaterTotals.streak(canonical, today, targetMl)
 
         // Longest streak
-        val allDates = (entries.map { it.date } + logs.filter { it.category.equals("Water", true) }.map { it.date })
+        val allDates = (entries.map { it.date } + canonical.filter { it.category.equals("Water", true) }.map { it.date })
             .filter { it.isNotBlank() }
             .distinct()
             .sorted()
@@ -546,14 +423,14 @@ object WaterRepository {
         val longestStreak = maxOf(maxStreak, streak)
 
         // Daily average over the last 7 days
-        val dailyAvg = WaterTotals.dailyAverage(logs, today, 7).let { if (it == 0 && todayTotal > 0) todayTotal else it }
+        val dailyAvg = WaterTotals.dailyAverage(canonical, today, 7).let { if (it == 0 && todayTotal > 0) todayTotal else it }
 
         // Goal days percentage over last 30 days
-        val goalDaysPercent = WaterTotals.goalDaysPercent(logs, today, targetMl, 30)
+        val goalDaysPercent = WaterTotals.goalDaysPercent(canonical, today, targetMl, 30)
 
         // This month total in Litres
         val currentMonthPrefix = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM"))
-        val thisMonthTotalMl = WaterTotals.monthTotal(logs, currentMonthPrefix).let {
+        val thisMonthTotalMl = WaterTotals.monthTotal(canonical, currentMonthPrefix).let {
             if (it == 0) todayTotal else it
         }
         val thisMonthL = thisMonthTotalMl / 1000f
@@ -570,12 +447,12 @@ object WaterRepository {
         }
 
         // Compare current week vs previous week
-        val thisWeekTotalMl = WaterTotals.weekTotal(logs, today)
-        val prevWeekTotalMl = WaterTotals.previousWeekTotal(logs, today)
+        val thisWeekTotalMl = WaterTotals.weekTotal(canonical, today)
+        val prevWeekTotalMl = WaterTotals.previousWeekTotal(canonical, today)
         val pctChange = if (prevWeekTotalMl > 0) {
             (((thisWeekTotalMl - prevWeekTotalMl).toFloat() / prevWeekTotalMl.toFloat()) * 100).toInt()
         } else {
-            12
+            0
         }
 
         // Best logged day
@@ -639,6 +516,7 @@ object WaterRepository {
         logs: List<LogEntry>,
         targetMl: Int
     ): PeriodAnalytics {
+        val canonical = entries.distinctBy { it.id }.map { it.toLog() }
         val today = LocalDate.now()
         val todayStr = today.toString()
 
@@ -691,7 +569,7 @@ object WaterRepository {
                 val thisWeekMl = points.sumOf { (it.second * 1000).toInt() }
                 val prevMonday = monday.minusDays(7)
                 val prevWeekMl = (0..6).sumOf { getDayTotal(entries, logs, prevMonday.plusDays(it.toLong()).toString()) }
-                val pct = if (prevWeekMl > 0) (((thisWeekMl - prevWeekMl).toFloat() / prevWeekMl.toFloat()) * 100).toInt() else 12
+                val pct = if (prevWeekMl > 0) (((thisWeekMl - prevWeekMl).toFloat() / prevWeekMl.toFloat()) * 100).toInt() else 0
                 val goalMet = (0..6).count { getDayTotal(entries, logs, monday.plusDays(it.toLong()).toString()) >= (targetMl * 0.9f) }
 
                 return PeriodAnalytics(
@@ -725,7 +603,7 @@ object WaterRepository {
                 val totalMonthMl = weeks.sumOf { (it.second * 1000).toInt() }
                 val prevMonth = today.minusMonths(1)
                 val prevMonthPrefix = prevMonth.format(DateTimeFormatter.ofPattern("yyyy-MM"))
-                val prevMonthTotalMl = WaterTotals.monthTotal(logs, prevMonthPrefix)
+                val prevMonthTotalMl = WaterTotals.monthTotal(canonical, prevMonthPrefix)
                 val pct = if (prevMonthTotalMl > 0) (((totalMonthMl - prevMonthTotalMl).toFloat() / prevMonthTotalMl.toFloat()) * 100).toInt() else 8
                 val daysLogged = today.dayOfMonth
                 val metCount = (1..daysLogged).count { d ->
@@ -759,7 +637,7 @@ object WaterRepository {
                 }
                 val totalYearMl = points.sumOf { (it.second * 1000).toInt() }
                 val prevYearPrefix = (currentYear - 1).toString()
-                val prevYearTotal = logs.filter { it.category.equals("Water", true) && it.date.startsWith(prevYearPrefix) }
+                val prevYearTotal = canonical.filter { it.category.equals("Water", true) && it.date.startsWith(prevYearPrefix) }
                     .sumOf { it.amount.trim().toIntOrNull() ?: 0 }
                 val pct = if (prevYearTotal > 0) (((totalYearMl - prevYearTotal).toFloat() / prevYearTotal.toFloat()) * 100).toInt() else 15
 
@@ -793,10 +671,7 @@ object WaterRepository {
     }
 
     fun getDayTotal(entries: List<WaterEntry>, logs: List<LogEntry>, date: String): Int {
-        val fromEntries = entries.filter { it.date == date }.sumOf { it.amountMl }
-        if (fromEntries > 0) return fromEntries
-        return logs.filter { it.category.equals("Water", true) && it.date == date }
-            .sumOf { it.amount.trim().toIntOrNull() ?: 0 }
+        return entries.distinctBy { it.id }.filter { it.date == date }.sumOf { it.amountMl }
     }
 
     /** Next scheduled reminder time string e.g. "2:30 PM" based on interval and active hours */

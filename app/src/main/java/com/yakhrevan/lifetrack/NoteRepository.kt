@@ -69,6 +69,7 @@ object NoteRepository {
         return getNotes(context, includeArchived = true).find { it.id == id }
     }
 
+    @Synchronized
     fun saveNote(context: Context, note: NoteItem) {
         val current = getNotes(context, includeArchived = true).toMutableList()
         val index = current.indexOfFirst { it.id == note.id }
@@ -81,6 +82,7 @@ object NoteRepository {
         prefs(context).edit().putString(KEY_NOTES, encodeNotes(current)).apply()
     }
 
+    @Synchronized
     fun togglePin(context: Context, id: String): Boolean {
         val note = getNoteById(context, id) ?: return false
         val updated = note.copy(isPinned = !note.isPinned)
@@ -88,6 +90,7 @@ object NoteRepository {
         return updated.isPinned
     }
 
+    @Synchronized
     fun duplicateNote(context: Context, id: String): NoteItem? {
         val existing = getNoteById(context, id) ?: return null
         val duplicated = existing.copy(
@@ -101,6 +104,7 @@ object NoteRepository {
         return duplicated
     }
 
+    @Synchronized
     fun toggleArchiveNote(context: Context, id: String): Boolean {
         val note = getNoteById(context, id) ?: return false
         val updated = note.copy(isArchived = !note.isArchived)
@@ -108,6 +112,7 @@ object NoteRepository {
         return updated.isArchived
     }
 
+    @Synchronized
     fun deleteNote(context: Context, id: String) {
         val current = getNotes(context, includeArchived = true).filterNot { it.id == id }
         prefs(context).edit().putString(KEY_NOTES, encodeNotes(current)).apply()
@@ -148,6 +153,7 @@ object NoteRepository {
         return if (raw.isNullOrBlank()) emptyList() else decodeFolders(raw)
     }
 
+    @Synchronized
     fun saveFolder(context: Context, folder: NoteFolder) {
         val current = getFolders(context).toMutableList()
         val index = current.indexOfFirst { it.id == folder.id || it.name.equals(folder.name, ignoreCase = true) }
@@ -159,6 +165,7 @@ object NoteRepository {
         prefs(context).edit().putString(KEY_FOLDERS, encodeFolders(current)).apply()
     }
 
+    @Synchronized
     fun deleteFolder(context: Context, id: String) {
         val folder = getFolders(context).find { it.id == id }
         val current = getFolders(context).filterNot { it.id == id }
@@ -177,6 +184,7 @@ object NoteRepository {
         return if (raw.isNullOrBlank()) emptyList() else decodeTags(raw)
     }
 
+    @Synchronized
     fun saveTag(context: Context, tag: NoteTag) {
         val current = getTags(context).toMutableList()
         val index = current.indexOfFirst { it.id == tag.id || it.name.equals(tag.name, ignoreCase = true) }
@@ -188,6 +196,7 @@ object NoteRepository {
         prefs(context).edit().putString(KEY_TAGS, encodeTags(current)).apply()
     }
 
+    @Synchronized
     fun deleteTag(context: Context, id: String) {
         val tag = getTags(context).find { it.id == id } ?: return
         val current = getTags(context).filterNot { it.id == id }
