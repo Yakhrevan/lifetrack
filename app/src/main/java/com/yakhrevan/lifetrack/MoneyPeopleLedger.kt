@@ -61,12 +61,14 @@ internal fun MoneyPeopleLedger(logs: List<LogEntry>, onClose: () -> Unit, onSave
                 Text("Repayments are allocated oldest-first for the selected person. Classify advances before their returns. Existing records are never reclassified automatically.", color = ledgerMuted, fontSize = 12.sp)
                 if (state.issues.isNotEmpty()) Text("${state.issues.size} settlement issue(s). Review linked records before relying on totals.", color = ledgerAmber, fontSize = 12.sp)
             }
-            items(state.claims.groupBy { MoneyLedger.personKey(it.person) }.values.toList()) { group ->
+            items(state.claims.groupBy { it.personId }.values.toList()) { group ->
                 val name = group.first().person
+                val personId = group.first().personId
+                val duplicateName = state.claims.filter { MoneyLedger.personKey(it.person) == MoneyLedger.personKey(name) }.map { it.personId }.distinct().size > 1
                 val dueIn = group.filter { it.kind != MoneyLedger.BORROWED }.sumOf { it.remaining }
                 val dueOut = group.filter { it.kind == MoneyLedger.BORROWED }.sumOf { it.remaining }
                 Column(Modifier.fillMaxWidth().background(ledgerCard, RoundedCornerShape(16.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(name, color = ledgerText, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text(name + if (duplicateName) " · " + personId.take(6) else "", color = ledgerText, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     Text("Receive ${money(dueIn)}  ·  Pay ${money(dueOut)}", color = ledgerMuted)
                     group.forEach { claim ->
                         val overdue = claim.remaining > 0 && claim.due.isNotBlank() && claim.due < today
@@ -74,7 +76,7 @@ internal fun MoneyPeopleLedger(logs: List<LogEntry>, onClose: () -> Unit, onSave
                             if (claim.remaining == 0L) " · Settled" else if (claim.due.isNotBlank()) " · Due ${claim.due}" else "",
                             color = if (overdue) ledgerAmber else ledgerText, fontSize = 12.sp)
                     }
-                    logs.filter { it.moneyPerson.isNotBlank() && MoneyLedger.personKey(it.moneyPerson) == MoneyLedger.personKey(name) }
+                    logs.filter { it.moneyPerson.isNotBlank() && MoneyLedger.personId(it) == personId }
                         .sortedByDescending { it.date }.forEach { row ->
                             TextButton(onClick = { open(row, row.moneyKind) }) { Text(MoneyLedger.label(row) + " · ₹" + row.amount + " · " + row.date) }
                         }
@@ -117,6 +119,7 @@ internal fun MoneySettlementEditor(logs: List<LogEntry>, existing: LogEntry?, in
     onDismiss: () -> Unit, onSave: (LogEntry) -> Unit, onDelete: (LogEntry) -> Unit) {
     var kind by remember(existing?.id) { mutableStateOf(initialKind) }
     var person by remember(existing?.id) { mutableStateOf(existing?.moneyPerson.orEmpty()) }
+    var selectedPersonId by remember(existing?.id) { mutableStateOf(existing?.takeIf { it.moneyPerson.isNotBlank() }?.let { MoneyLedger.personId(it) }.orEmpty()) }
     var amount by remember(existing?.id) { mutableStateOf(existing?.amount.orEmpty()) }
     var share by remember(existing?.id) { mutableStateOf(existing?.moneyOwnShare.orEmpty().ifBlank { "0" }) }
     var date by remember(existing?.id) { mutableStateOf(existing?.date ?: LocalDate.now().toString()) }
@@ -132,10 +135,15 @@ internal fun MoneySettlementEditor(logs: List<LogEntry>, existing: LogEntry?, in
             Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 options.forEach { option -> FilterChip(selected = kind == option, onClick = { kind = option; error = null }, label = { Text(option) }) }
                 if (MoneyLedger.personRequired(kind)) {
-                    OutlinedTextField(person, { person = it }, label = { Text("Person (same name for repayments)") }, singleLine = true)
-                    logs.map { it.moneyPerson.trim() }.filter { it.isNotBlank() }.distinctBy { MoneyLedger.personKey(it) }.forEach { name ->
-                        FilterChip(selected = MoneyLedger.personKey(person) == MoneyLedger.personKey(name), onClick = { person = name }, label = { Text(name) })
+                    OutlinedTextField(person, { person = it; if (!selectedPersonId.startsWith("new:")) selectedPersonId = "" }, label = { Text("Person") }, singleLine = true)
+                    val contacts = logs.filter { it.moneyPerson.isNotBlank() }.distinctBy { MoneyLedger.personId(it) }
+                    contacts.forEach { contact ->
+                        val id = MoneyLedger.personId(contact)
+                        val sameName = contacts.count { MoneyLedger.personKey(it.moneyPerson) == MoneyLedger.personKey(contact.moneyPerson) } > 1
+                        FilterChip(selected = selectedPersonId == id, onClick = { person = contact.moneyPerson; selectedPersonId = id },
+                            label = { Text(contact.moneyPerson + if (sameName) " · " + id.take(6) else "") })
                     }
+                    FilterChip(selected = selectedPersonId.startsWith("new:"), onClick = { selectedPersonId = "new:" + java.util.UUID.randomUUID() }, label = { Text("New person") })
                 }
                 OutlinedTextField(amount, { amount = it }, label = { Text("Total amount ₹") }, singleLine = true)
                 if (kind == MoneyLedger.SPLIT) {
@@ -163,10 +171,13 @@ internal fun MoneySettlementEditor(logs: List<LogEntry>, existing: LogEntry?, in
             if (value == null || value <= 0 || runCatching { LocalDate.parse(date) }.isFailure) { error = "Enter a valid positive amount and date."; return@Button }
             val normal = kind == "Normal transaction"
             val base = existing ?: LogEntry(MoneyLedger.direction(kind), person.trim().ifBlank { kind }, amount, date, note)
+            val matching = logs.filter { it.moneyPerson.isNotBlank() && MoneyLedger.personKey(it.moneyPerson) == MoneyLedger.personKey(person) }.distinctBy { MoneyLedger.personId(it) }
+            if (MoneyLedger.personRequired(kind) && selectedPersonId.isBlank() && matching.size > 1) { error = "Select the correct person."; return@Button }
+            val personId = if (!MoneyLedger.personRequired(kind)) "" else selectedPersonId.removePrefix("new:").ifBlank { matching.singleOrNull()?.let { MoneyLedger.personId(it) } ?: java.util.UUID.randomUUID().toString() }
             val candidate = base.copy(category = if (normal) base.category else MoneyLedger.direction(kind),
                 amount = MoneyLedger.rupees(value), date = date, note = note,
                 moneyCategory = category.trim().ifBlank { "Other" }, moneyKind = if (normal) "" else kind,
-                moneyPerson = if (MoneyLedger.personRequired(kind)) person.trim() else "",
+                moneyPerson = if (MoneyLedger.personRequired(kind)) person.trim() else "", moneyPersonId = personId,
                 moneyOwnShare = if (kind == MoneyLedger.SPLIT) share else "",
                 moneyLinkId = if (kind == MoneyLedger.REFUND) link else "",
                 moneyDueDate = if (kind in listOf(MoneyLedger.PAID, MoneyLedger.SPLIT, MoneyLedger.LENT, MoneyLedger.BORROWED)) due else "")

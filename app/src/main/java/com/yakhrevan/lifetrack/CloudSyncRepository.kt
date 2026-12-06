@@ -262,6 +262,7 @@ object CloudSyncRepository {
     }
 
     // --- Real Point-in-time Snapshot Backup ---
+    @Synchronized
     fun performBackup(context: Context): Result<BackupSnapshot> {
         return runCatching {
             val repository = LifeTrackRepository(context)
@@ -355,7 +356,16 @@ object CloudSyncRepository {
             }
             arr.put(obj)
         }
-        getSnapshotPrefs(context).edit().putString("snapshots_json", arr.toString()).apply()
+        check(getSnapshotPrefs(context).edit().putString("snapshots_json", arr.toString()).commit())
+        // Keep only indexed snapshots. Delete verified app-owned files after index commit.
+        val keep = trimmed.map { it.filePath }.toSet()
+        val directory = File(context.filesDir, "backups").canonicalFile
+        current.drop(10).filter { it.filePath !in keep }.forEach { old ->
+            runCatching {
+                val file = File(old.filePath).canonicalFile
+                if (file.parentFile == directory && file.name == "lifetrack_backup_${old.id}.json") file.delete()
+            }
+        }
     }
 
     fun restoreFromSnapshot(context: Context, snapshot: BackupSnapshot): Result<Unit> {
@@ -370,6 +380,7 @@ object CloudSyncRepository {
         }
     }
 
+    @Synchronized
     fun deleteCloudData(context: Context): Result<Unit> {
         return runCatching {
             // Delete local snapshots

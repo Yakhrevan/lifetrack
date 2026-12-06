@@ -392,6 +392,7 @@ object WaterRepository {
         logs: List<LogEntry>,
         targetMl: Int
     ): WaterAnalyticsData {
+        val canonical = entries.distinctBy { it.id }.map { it.toLog() }
         val today = LocalDate.now().toString()
         val todayEntries = entries.filter { it.date == today }
 
@@ -400,10 +401,10 @@ object WaterRepository {
         val todayPlain = todayEntries.filter { it.drinkType.isPlainWater }.sumOf { it.amountMl }
 
         // Streak calculation
-        val streak = WaterTotals.streak(logs, today, targetMl)
+        val streak = WaterTotals.streak(canonical, today, targetMl)
 
         // Longest streak
-        val allDates = (entries.map { it.date } + logs.filter { it.category.equals("Water", true) }.map { it.date })
+        val allDates = (entries.map { it.date } + canonical.filter { it.category.equals("Water", true) }.map { it.date })
             .filter { it.isNotBlank() }
             .distinct()
             .sorted()
@@ -427,14 +428,14 @@ object WaterRepository {
         val longestStreak = maxOf(maxStreak, streak)
 
         // Daily average over the last 7 days
-        val dailyAvg = WaterTotals.dailyAverage(logs, today, 7).let { if (it == 0 && todayTotal > 0) todayTotal else it }
+        val dailyAvg = WaterTotals.dailyAverage(canonical, today, 7).let { if (it == 0 && todayTotal > 0) todayTotal else it }
 
         // Goal days percentage over last 30 days
-        val goalDaysPercent = WaterTotals.goalDaysPercent(logs, today, targetMl, 30)
+        val goalDaysPercent = WaterTotals.goalDaysPercent(canonical, today, targetMl, 30)
 
         // This month total in Litres
         val currentMonthPrefix = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM"))
-        val thisMonthTotalMl = WaterTotals.monthTotal(logs, currentMonthPrefix).let {
+        val thisMonthTotalMl = WaterTotals.monthTotal(canonical, currentMonthPrefix).let {
             if (it == 0) todayTotal else it
         }
         val thisMonthL = thisMonthTotalMl / 1000f
@@ -451,12 +452,12 @@ object WaterRepository {
         }
 
         // Compare current week vs previous week
-        val thisWeekTotalMl = WaterTotals.weekTotal(logs, today)
-        val prevWeekTotalMl = WaterTotals.previousWeekTotal(logs, today)
+        val thisWeekTotalMl = WaterTotals.weekTotal(canonical, today)
+        val prevWeekTotalMl = WaterTotals.previousWeekTotal(canonical, today)
         val pctChange = if (prevWeekTotalMl > 0) {
             (((thisWeekTotalMl - prevWeekTotalMl).toFloat() / prevWeekTotalMl.toFloat()) * 100).toInt()
         } else {
-            12
+            0
         }
 
         // Best logged day
@@ -520,6 +521,7 @@ object WaterRepository {
         logs: List<LogEntry>,
         targetMl: Int
     ): PeriodAnalytics {
+        val canonical = entries.distinctBy { it.id }.map { it.toLog() }
         val today = LocalDate.now()
         val todayStr = today.toString()
 
@@ -606,7 +608,7 @@ object WaterRepository {
                 val totalMonthMl = weeks.sumOf { (it.second * 1000).toInt() }
                 val prevMonth = today.minusMonths(1)
                 val prevMonthPrefix = prevMonth.format(DateTimeFormatter.ofPattern("yyyy-MM"))
-                val prevMonthTotalMl = WaterTotals.monthTotal(logs, prevMonthPrefix)
+                val prevMonthTotalMl = WaterTotals.monthTotal(canonical, prevMonthPrefix)
                 val pct = if (prevMonthTotalMl > 0) (((totalMonthMl - prevMonthTotalMl).toFloat() / prevMonthTotalMl.toFloat()) * 100).toInt() else 8
                 val daysLogged = today.dayOfMonth
                 val metCount = (1..daysLogged).count { d ->
@@ -640,7 +642,7 @@ object WaterRepository {
                 }
                 val totalYearMl = points.sumOf { (it.second * 1000).toInt() }
                 val prevYearPrefix = (currentYear - 1).toString()
-                val prevYearTotal = logs.filter { it.category.equals("Water", true) && it.date.startsWith(prevYearPrefix) }
+                val prevYearTotal = canonical.filter { it.category.equals("Water", true) && it.date.startsWith(prevYearPrefix) }
                     .sumOf { it.amount.trim().toIntOrNull() ?: 0 }
                 val pct = if (prevYearTotal > 0) (((totalYearMl - prevYearTotal).toFloat() / prevYearTotal.toFloat()) * 100).toInt() else 15
 
@@ -674,10 +676,7 @@ object WaterRepository {
     }
 
     fun getDayTotal(entries: List<WaterEntry>, logs: List<LogEntry>, date: String): Int {
-        val fromEntries = entries.filter { it.date == date }.sumOf { it.amountMl }
-        if (fromEntries > 0) return fromEntries
-        return logs.filter { it.category.equals("Water", true) && it.date == date }
-            .sumOf { it.amount.trim().toIntOrNull() ?: 0 }
+        return entries.distinctBy { it.id }.filter { it.date == date }.sumOf { it.amountMl }
     }
 
     /** Next scheduled reminder time string e.g. "2:30 PM" based on interval and active hours */

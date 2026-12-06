@@ -102,11 +102,14 @@ class MainActivity:ComponentActivity(){
         super.onCreate(savedInstanceState)
         // Complete or roll back an interrupted restore before *any* repository is read.
         // Never let a partially restored dataset be edited and later overwritten.
-        val recovery = runCatching { RestoreSafetyJournal.recoverIfNeeded(this) }
+        val recovery = runCatching {
+            RestoreSafetyJournal.recoverIfNeeded(this)
+            LifeTrackRepository(this).loadEntries()
+        }
         if (recovery.isFailure) {
             android.app.AlertDialog.Builder(this)
                 .setTitle("LifeTrack recovery needs attention")
-                .setMessage("An interrupted backup restore could not be recovered. Your app data has not been cleared. Close LifeTrack and retry; do not uninstall the app.")
+                .setMessage("Saved data could not be opened safely. Your app data has not been cleared. Close LifeTrack and retry; do not uninstall the app.")
                 .setCancelable(false)
                 .setPositiveButton("Close") { _, _ -> finish() }
                 .show()
@@ -596,7 +599,8 @@ class MainActivity:ComponentActivity(){
             note = note,
             moneyCategory = if (cat == "Expense" || cat == "Income") moneyCategory else "Other"
         )
-        commitEntry(row)
+        val saved = runCatching { commitEntry(row) }
+        if (saved.isFailure) { validationError = saved.exceptionOrNull()?.message ?: "Save failed"; return }
         add=false; title=""; amount=""; note=""; moneyCategory="Other"; entryDate = today; validationError=null
     }
     Scaffold(
@@ -1050,10 +1054,10 @@ class MainActivity:ComponentActivity(){
             "Categories" -> MoneyScreen(
                 logs = logs.filter { it.category == "Expense" || it.category == "Income" },
                 onSaveTransaction = { entry ->
-                    runCatching { commitEntry(entry) }.onFailure { android.widget.Toast.makeText(context, it.message ?: "Save failed", android.widget.Toast.LENGTH_LONG).show() }
+                    commitEntry(entry)
                 },
                 onDeleteTransaction = { entry ->
-                    runCatching { removeEntry(entry) }.onFailure { android.widget.Toast.makeText(context, it.message ?: "Delete failed", android.widget.Toast.LENGTH_LONG).show() }
+                    removeEntry(entry)
                 },
                 onAdd = { selected -> cat = selected; entryDate = today; add = true },
                 onEdit = { openEdit(it) },
@@ -1065,10 +1069,10 @@ class MainActivity:ComponentActivity(){
             "Money" -> MoneyScreen(
                 logs = logs.filter { it.category == "Expense" || it.category == "Income" },
                 onSaveTransaction = { entry ->
-                    runCatching { commitEntry(entry) }.onFailure { android.widget.Toast.makeText(context, it.message ?: "Save failed", android.widget.Toast.LENGTH_LONG).show() }
+                    commitEntry(entry)
                 },
                 onDeleteTransaction = { entry ->
-                    runCatching { removeEntry(entry) }.onFailure { android.widget.Toast.makeText(context, it.message ?: "Delete failed", android.widget.Toast.LENGTH_LONG).show() }
+                    removeEntry(entry)
                 },
                 initialQuickAddType = moneyInitialQuickAddType,
                 onResetQuickAddType = { moneyInitialQuickAddType = null },
@@ -1560,7 +1564,11 @@ class MainActivity:ComponentActivity(){
                 Button(onClick = {
                     val problem = MoneyLedger.deleteError(logs, entry)
                     if (problem != null) { android.widget.Toast.makeText(context, problem, android.widget.Toast.LENGTH_LONG).show(); return@Button }
-                    runCatching { removeEntry(entry) }.onFailure { android.widget.Toast.makeText(context, it.message ?: "Delete failed", android.widget.Toast.LENGTH_LONG).show() }
+                    val removed = runCatching { removeEntry(entry) }
+                    if (removed.isFailure) {
+                        android.widget.Toast.makeText(context, removed.exceptionOrNull()?.message ?: "Delete failed", android.widget.Toast.LENGTH_LONG).show()
+                        return@Button
+                    }
                     deletingEntry = null
                 }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8B2635))) { Text("Delete entry") }
             },
@@ -2295,7 +2303,7 @@ internal fun fetchLifeTrackWeather(city: String): String {
     }
 }
 private fun exportCsv(context:Context,logs:List<LogEntry>) {
-    val csv=buildString { appendLine("date,type,transaction_category,title,amount,note,transaction_id,money_kind,person,own_share,linked_id,due_date"); logs.forEach { e -> appendLine(listOf(e.date,e.category,e.moneyCategory,e.title,e.amount,e.note,e.id,e.moneyKind,e.moneyPerson,e.moneyOwnShare,e.moneyLinkId,e.moneyDueDate).joinToString(",") { cell ->
+    val csv=buildString { appendLine("date,type,transaction_category,title,amount,note,transaction_id,money_kind,person,own_share,linked_id,due_date,person_id,water_time,water_timestamp"); logs.forEach { e -> appendLine(listOf(e.date,e.category,e.moneyCategory,e.title,e.amount,e.note,e.id,e.moneyKind,e.moneyPerson,e.moneyOwnShare,e.moneyLinkId,e.moneyDueDate,e.moneyPersonId,e.waterTime,e.waterTimestamp.toString()).joinToString(",") { cell ->
                 val first = cell.firstOrNull()
                 val safe = if (first == '=' || first == '+' || first == '-' || first == '@' || first == '\t' || first == '\r') "'" + cell else cell
                 "\"" + safe.replace("\"", "\"\"") + "\""

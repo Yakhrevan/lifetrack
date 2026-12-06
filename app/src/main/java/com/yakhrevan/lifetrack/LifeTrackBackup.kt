@@ -38,7 +38,10 @@ internal object LifeTrackBackup {
         "lifetrack_settings_v2",
         "lifetrack_money_planner",
         "lifetrack_alarm_mode",
-        "lifetrack_study_timer"
+        "lifetrack_study_timer",
+        "lifetrack_focus_prefs",
+        "lifetrack_health_connect",
+        "lifetrack_calendar_reminders"
     )
 
     fun encode(context: Context, entries: List<LogEntry>): String {
