@@ -1085,7 +1085,7 @@ private fun ExpenseBreakdownDonutCard(
                         val currentSelect by rememberUpdatedState(onSelectCategory)
                         Canvas(Modifier.fillMaxSize().pointerInput(categories) {
                             detectTapGestures { tap ->
-                                val radius = size.minDimension / 2f
+                                val radius = minOf(size.width, size.height) / 2f
                                 val dx = tap.x - size.width / 2f
                                 val dy = tap.y - size.height / 2f
                                 val distance = kotlin.math.sqrt(dx * dx + dy * dy)
